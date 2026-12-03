@@ -1,0 +1,44 @@
+[project]
+name = "medialaram"
+version = "0.1.0"
+description = ""
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Flet developer", email = "you@example.com" }
+]
+dependencies = [
+    "flet>=1.1.4",
+    "flet-audio",
+    "flet-notifications",
+]
+
+[dependency-groups]
+dev = [
+    "flet-cli>=1.1.4",
+    "flet-desktop>=1.1.4",
+    "flet-web>=1.1.4",
+    # Integration testing with `flet test` / pytest. The `test` extra brings in
+    # pytest, pytest-asyncio and the screenshot-comparison dependencies.
+    "flet[test]>=1.1.4",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["frontend", "."]
+
+[tool.flet]
+org = "com.mycompany"
+product = "medialaram"
+company = "Flet"
+copyright = "Copyright (C) 2023-2026 by Flet"
+icon_background = "#ffffff"
+
+[tool.flet.app]
+path = "frontend"
+
+[tool.flet.android.permission]
+"android.permission.CAMERA" = true
+"android.permission.POST_NOTIFICATIONS" = true
+"android.permission.VIBRATE" = true

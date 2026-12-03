@@ -1,0 +1,24 @@
+{
+  "cookiecutter": {
+    "out_dir": "MediAlaram",
+    "project_name": "medialaram",
+    "flet_version": "1.1.4",
+    "description": "",
+    "app_display_name": "Medialaram",
+    "sep": "\\",
+    "platform": "windows",
+    "_template": "https://github.com/flet-dev/flet/releases/download/v1.1.4/flet-app-templates.zip",
+    "_output_dir": "C:\\Users\\rohit\\OneDrive\\Desktop\\annaya",
+    "_repo_dir": "C:\\Users\\rohit\\AppData\\Local\\Packages\\openai.codex_2p2nqsd0c76g0\\AC\\#!sandbox.{f39e6e42-9f35-40a7-a49d-5c0014078fdd}\\Temp\\tmpq_be_d3t\\app\\app",
+    "_checkout": null
+  },
+  "_cookiecutter": {
+    "out_dir": "MediAlaram",
+    "project_name": "medialaram",
+    "flet_version": "1.1.4",
+    "description": "",
+    "app_display_name": "{{cookiecutter.project_name.replace('-','_').split('_')|map('capitalize')|join}}",
+    "sep": "\\",
+    "platform": "windows"
+  }
+}

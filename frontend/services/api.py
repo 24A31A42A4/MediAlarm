@@ -1,0 +1,323 @@
+"""Async HTTP API client for MediDrishti AI backend."""
+
+import os
+from pathlib import Path
+from typing import Any
+
+import httpx
+from dotenv import load_dotenv
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(PROJECT_ROOT / ".env")
+
+DEFAULT_API_BASE_URL = "http://127.0.0.1:8000"
+
+
+class ApiError(Exception):
+    """Raised when the backend returns an error response or is unreachable."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def get_api_base_url() -> str:
+    """Resolve the backend API base URL from .env / environment or default."""
+    load_dotenv(PROJECT_ROOT / ".env")
+    return os.getenv("MEDIDRISHTI_API_URL", DEFAULT_API_BASE_URL).rstrip("/")
+
+
+async def _request_json(
+    method: str,
+    path: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    token: str | None = None,
+    timeout: float = 8.0,
+) -> dict[str, Any]:
+    headers: dict[str, str] = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    url = f"{get_api_base_url()}{path}"
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.request(method, url, json=json_body, headers=headers)
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+
+    if response.status_code >= 400:
+        detail = response.text
+        try:
+            detail = response.json().get("detail", detail)
+        except ValueError:
+            pass
+        raise ApiError(str(detail), status_code=response.status_code)
+
+    return response.json()
+
+
+async def issue_auth_token(phone_number: str) -> dict[str, Any]:
+    """Exchange verified phone_number for a 24h JWT and registration status."""
+    return await _request_json(
+        "POST",
+        "/auth/token",
+        json_body={"phone_number": phone_number},
+    )
+
+
+async def fetch_auth_status(token: str) -> dict[str, Any]:
+    """Verify stored JWT against /auth/me and return registration status."""
+    return await _request_json("GET", "/auth/me", token=token)
+
+
+async def complete_registration(
+    token: str,
+    *,
+    phone_number: str,
+    language_preference: str,
+    full_name: str,
+    age: int,
+    gender: str,
+    breakfast_time: str | None = None,
+    lunch_time: str | None = None,
+    dinner_time: str | None = None,
+) -> dict[str, Any]:
+    """Persist full user registration details with Bearer JWT authorization."""
+    return await _request_json(
+        "POST",
+        "/registration",
+        token=token,
+        json_body={
+            "phone_number": phone_number,
+            "language_preference": language_preference,
+            "full_name": full_name,
+            "age": age,
+            "gender": gender,
+            "breakfast_time": breakfast_time,
+            "lunch_time": lunch_time,
+            "dinner_time": dinner_time,
+        },
+    )
+
+
+async def register_local_images(
+    token: str,
+    photos: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Register locally stored photos in SQLite to obtain backend image IDs."""
+    url = f"{get_api_base_url()}/images/register"
+    headers = {"Authorization": f"Bearer {token}"}
+    items = [
+        {
+            "source": str(p.get("source") or "gallery"),
+            "mime_type": str(p.get("mime_type") or "image/jpeg"),
+        }
+        for p in photos
+    ]
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(url, headers=headers, json={"items": items})
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    return dict(response.json())
+
+
+async def fetch_extraction_status(token: str) -> dict[str, Any]:
+    """Poll background medicine extraction status for the authenticated user."""
+    return await _request_json("GET", "/images/extract-status", token=token)
+
+
+async def fetch_registered_image_records(token: str) -> list[dict[str, Any]]:
+    """Fetch image IDs and metadata from SQLite without downloading image files."""
+    url = f"{get_api_base_url()}/images"
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.get(url, headers=headers)
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    return list(response.json())
+
+
+async def delete_uploaded_image(token: str, image_id: int) -> None:
+    """Delete an uploaded medicine image owned by the authenticated user."""
+    url = f"{get_api_base_url()}/images/{image_id}"
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.delete(url, headers=headers)
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+
+    if response.status_code >= 400:
+        detail = response.text
+        try:
+            detail = response.json().get("detail", detail)
+        except ValueError:
+            pass
+        raise ApiError(str(detail), status_code=response.status_code)
+
+
+async def extract_local_medicine_information(
+    token: str,
+    photos: list[dict[str, Any]],
+    *,
+    language: str | None = None,
+) -> dict[str, Any]:
+    """Send client-stored binary image bytes directly to Gemini without storing on backend disk."""
+    url = f"{get_api_base_url()}/images/extract-local"
+    headers = {"Authorization": f"Bearer {token}"}
+    files_payload: list[tuple[str, tuple[str, bytes, str]]] = []
+    image_id_values: list[str] = []
+    for idx, photo in enumerate(photos):
+        raw_bytes = photo.get("bytes")
+        img_id = photo.get("id")
+        if not raw_bytes or img_id is None:
+            continue
+        mime_type = str(photo.get("mime_type") or "image/jpeg")
+        files_payload.append(("files", (f"med_{idx}.jpg", raw_bytes, mime_type)))
+        image_id_values.append(str(int(img_id)))
+    data_payload: dict[str, Any] = {"image_ids": image_id_values}
+    if language is not None:
+        data_payload["language"] = language
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            response = await client.post(
+                url,
+                headers=headers,
+                files=files_payload,
+                data=data_payload,
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    return dict(response.json())
+
+
+async def fetch_extraction_status(token: str) -> dict[str, Any]:
+    """Poll background medicine extraction status for the authenticated user."""
+    return await _request_json("GET", "/images/extract-status", token=token)
+
+
+async def fetch_today_notifications(token: str) -> dict[str, Any]:
+    """Fetch today's scheduled notifications and not-taken medicines."""
+    return await _request_json("GET", "/notifications/today", token=token)
+
+
+async def fetch_saved_medicines(token: str) -> list[dict[str, Any]]:
+    """Fetch persisted extracted medicines from SQLite without calling Gemini."""
+    url = f"{get_api_base_url()}/notifications/medicines"
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(url, headers=headers)
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    return response.json()
+
+
+async def respond_to_notifications(
+    token: str,
+    notification_ids: list[int],
+    status: str,
+) -> list[dict[str, Any]]:
+    """Mark one or more today's notifications as 'taken' or 'not_taken'."""
+    url = f"{get_api_base_url()}/notifications/respond"
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                url,
+                headers=headers,
+                json={"notification_ids": notification_ids, "status": status},
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    return response.json()
+
+
+async def snooze_notifications(
+    token: str,
+    notification_ids: list[int],
+    scheduled_time: str,
+) -> list[dict[str, Any]]:
+    """Persist snoozed scheduled_time ONLY for today's notification IDs in SQLite."""
+    url = f"{get_api_base_url()}/notifications/snooze"
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                url,
+                headers=headers,
+                json={
+                    "notification_ids": notification_ids,
+                    "scheduled_time": scheduled_time,
+                },
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    return list(response.json())
+
+
+async def delete_saved_medicine(token: str, medicine_id: int) -> list[int]:
+    """Delete a saved medicine, its notifications, and return linked voice IDs."""
+    url = f"{get_api_base_url()}/notifications/medicines/{medicine_id}"
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.delete(url, headers=headers)
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    raw_ids = response.headers.get("X-Deleted-Voice-Ids", "")
+    return [int(part) for part in raw_ids.split(",") if part.strip().isdigit()]
+
+
+async def fetch_notification_voice_audio(
+    token: str,
+    notification_ids: Optional[list[int]] = None,
+    *,
+    medicine_id: Optional[int] = None,
+    time_slot: Optional[str] = None,
+    language: Optional[str] = None,
+) -> tuple[bytes, int | None]:
+    """Fetch raw WAV audio bytes and backend voice_id for notifications or a medicine."""
+    url = f"{get_api_base_url()}/notifications/voice"
+    headers = {"Authorization": f"Bearer {token}"}
+    payload: dict[str, Any] = {}
+    if notification_ids is not None:
+        payload["notification_ids"] = notification_ids
+    if medicine_id is not None:
+        payload["medicine_id"] = medicine_id
+    if time_slot is not None:
+        payload["time_slot"] = time_slot
+    if language is not None:
+        payload["language"] = language
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                url,
+                headers=headers,
+                json=payload,
+            )
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    raw_vid = response.headers.get("X-Voice-Id", "").strip()
+    voice_id = int(raw_vid) if raw_vid.isdigit() else None
+    return response.content, voice_id

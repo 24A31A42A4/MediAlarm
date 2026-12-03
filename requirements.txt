@@ -1,0 +1,18 @@
+# Flet command placeholders:
+# flet create
+# flet run
+
+flet
+flet-camera
+flet-notifications
+flet-audio
+flet-audio-recorder
+fastapi
+uvicorn
+httpx
+PyJWT
+python-dotenv
+python-multipart
+Pillow
+google-genai
+sarvamai
