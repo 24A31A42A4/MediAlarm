@@ -397,7 +397,14 @@ _USER_SELECT_COLS = (
 )
 
 
-def _row_to_user(row: sqlite3.Row) -> UserResponse:
+def _to_iso(val: Any) -> Optional[str]:
+    """Convert Postgres datetime/TIMESTAMPTZ or SQLite str values to ISO-8601 string."""
+    if val is None:
+        return None
+    return val.isoformat() if hasattr(val, "isoformat") else str(val)
+
+
+def _row_to_user(row: Any) -> UserResponse:
     return UserResponse(
         phone_number=row["phone_number"],
         language_preference=row["language_preference"],
@@ -684,7 +691,7 @@ def _row_to_notification(row: sqlite3.Row) -> NotificationRecord:
         time_slot=row["time_slot"],
         scheduled_time=row["scheduled_time"],
         status=row["status"],
-        responded_at=row["responded_at"],
+        responded_at=_to_iso(row["responded_at"]),
         created_at=_to_iso(row["created_at"]) or "",
     )
 
