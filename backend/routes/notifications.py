@@ -1,6 +1,7 @@
 """Daily medication notification and Sarvam TTS voice routes."""
 
 import hashlib
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 

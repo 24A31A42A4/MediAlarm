@@ -41,4 +41,5 @@ path = "frontend"
 [tool.flet.android.permission]
 "android.permission.CAMERA" = true
 "android.permission.POST_NOTIFICATIONS" = true
+"android.permission.SCHEDULE_EXACT_ALARM" = true
 "android.permission.VIBRATE" = true

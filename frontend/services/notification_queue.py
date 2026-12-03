@@ -9,17 +9,21 @@ import flet as ft
 import flet_notifications as fn
 
 try:
+    from services.i18n import get_strings
     from services.logger import log_debug
     from services.notification_audio import NotificationAudioController
     from services.notification_presenter import (
+        _resolve_med_display,
         show_foreground_dialog,
         show_system_notification,
     )
     from theme import THEME, ThemeTokens
 except ImportError:
+    from frontend.services.i18n import get_strings
     from frontend.services.logger import log_debug
     from frontend.services.notification_audio import NotificationAudioController
     from frontend.services.notification_presenter import (
+        _resolve_med_display,
         show_foreground_dialog,
         show_system_notification,
     )
@@ -72,11 +76,106 @@ class NotificationQueueManager:
             async def _safe_request_perms() -> None:
                 try:
                     await self._notifications.request_permissions()
+                    try:
+                        if not await self._notifications.can_schedule_exact_alarms():
+                            await self._notifications.request_exact_alarm_permission()
+                    except Exception:
+                        pass
                 except Exception as exc:
                     log_debug("QUEUE", f"Notification permission request skipped: {exc!r}")
 
             self._page.run_task(_safe_request_perms)
         self._loop_task = asyncio.create_task(self._checker_loop())
+
+    async def sync_os_schedules(self) -> None:
+        """Sync today's pending notifications with Android/OS AlarmManager without duplicates."""
+        if getattr(self._page, "web", False):
+            return
+        now_dt = datetime.now()
+        today_iso = now_dt.date().isoformat()
+        language = self._state.get("language") or "en"
+        strings = get_strings(language)
+        medicines = (self._state.get("extraction_result") or {}).get("medicines") or []
+        photos = self._state.get("uploaded_photos") or []
+
+        try:
+            pending_os = await self._notifications.get_pending()
+        except Exception as exc:
+            log_debug("QUEUE", f"OS get_pending skipped: {exc!r}")
+            return
+
+        os_payload_by_id: dict[int, dict[str, Any]] = {}
+        for p in pending_os:
+            try:
+                os_payload_by_id[int(p.id)] = json.loads(p.payload or "{}")
+            except Exception:
+                os_payload_by_id[int(p.id)] = {}
+
+        schedule_mode = fn.AndroidScheduleMode.INEXACT_ALLOW_WHILE_IDLE
+        try:
+            if await self._notifications.can_schedule_exact_alarms():
+                schedule_mode = fn.AndroidScheduleMode.EXACT_ALLOW_WHILE_IDLE
+        except Exception:
+            pass
+
+        wanted_ids: set[int] = set()
+        for item in self._state.get("today_notifications") or []:
+            nid = item.get("id")
+            if nid is None:
+                continue
+            notif_id = int(nid)
+            if item.get("status") != "pending":
+                continue
+            sched_str = str(item.get("scheduled_time") or "").strip().upper()
+            try:
+                sched_time = datetime.strptime(sched_str, "%I:%M %p").time()
+            except ValueError:
+                continue
+            when_dt = datetime.combine(now_dt.date(), sched_time)
+            if when_dt <= now_dt:
+                continue
+
+            wanted_ids.add(notif_id)
+            existing = os_payload_by_id.get(notif_id)
+            if (
+                existing is not None
+                and existing.get("scheduled_time") == sched_str
+                and existing.get("date") == today_iso
+            ):
+                continue
+
+            med_label, _ = _resolve_med_display(item, medicines, photos)
+            food = item.get("food_instruction")
+            body = f"{med_label} — {food}" if food else med_label
+            payload_str = json.dumps(
+                {
+                    "notification_id": notif_id,
+                    "scheduled_time": sched_str,
+                    "date": today_iso,
+                }
+            )
+            try:
+                await self._notifications.schedule(
+                    notif_id,
+                    when=when_dt,
+                    title=strings["reminder_title"],
+                    body=body,
+                    payload=payload_str,
+                    actions=[
+                        fn.NotificationAction(id="taken", title=strings["taken_btn"]),
+                        fn.NotificationAction(id="not_taken", title=strings["not_taken_btn"]),
+                        fn.NotificationAction(id="snooze", title=strings["snooze_btn"]),
+                    ],
+                    schedule_mode=schedule_mode,
+                )
+            except Exception as exc:
+                log_debug("QUEUE", f"OS schedule failed for id={notif_id}: {exc!r}")
+
+        for stale_id in set(os_payload_by_id) - wanted_ids:
+            try:
+                await self._notifications.cancel(stale_id)
+            except Exception:
+                pass
 
     async def stop(self) -> None:
         if self._loop_task and not self._loop_task.done():
@@ -193,6 +292,11 @@ class NotificationQueueManager:
 
     async def handle_respond(self, notif_id: int, choice: str) -> None:
         await self._audio.stop()
+        if not getattr(self._page, "web", False):
+            try:
+                await self._notifications.cancel(int(notif_id))
+            except Exception:
+                pass
         token = self._state.get("token")
         if token:
             try:

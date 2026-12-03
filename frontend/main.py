@@ -253,6 +253,7 @@ def main(page: ft.Page) -> None:
             session_state["response_loaded"] = True
             session_state["home_loaded"] = True
             _start_voice_sync_if_needed()
+            asyncio.create_task(notification_queue.sync_os_schedules())
         except ApiError:
             pass
 
@@ -606,6 +607,7 @@ def main(page: ft.Page) -> None:
             session_state["today_notifications"] = today_data.get("notifications") or []
             session_state["missed_today"] = today_data.get("not_taken_today") or []
             session_state["home_loaded"] = True
+            asyncio.create_task(notification_queue.sync_os_schedules())
         except ApiError:
             pass
         finally:
