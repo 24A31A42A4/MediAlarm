@@ -103,7 +103,7 @@ def get_connection(db_path: Optional[Path] = None) -> Iterator[Any]:
         import psycopg
         from psycopg.rows import dict_row
 
-        raw_conn = psycopg.connect(db_url, row_factory=dict_row)
+        raw_conn = psycopg.connect(db_url, row_factory=dict_row, prepare_threshold=None)
         conn = _PgConnection(raw_conn)
         try:
             yield conn

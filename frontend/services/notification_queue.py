@@ -231,6 +231,7 @@ class NotificationQueueManager:
         notif: dict[str, Any],
         *,
         open_snooze: bool = False,
+        force_foreground: bool = False,
     ) -> None:
         token = self._state.get("token") or ""
         user = self._state.get("user") or {}
@@ -253,7 +254,7 @@ class NotificationQueueManager:
                 language=language,
             )
 
-        if self.is_foreground or getattr(self._page, "web", False) or open_snooze:
+        if force_foreground or self.is_foreground or getattr(self._page, "web", False) or open_snooze:
             show_foreground_dialog(
                 self._page,
                 notif=notif,
@@ -298,7 +299,7 @@ class NotificationQueueManager:
             except Exception:
                 pass
         token = self._state.get("token")
-        if token:
+        if token and int(notif_id) > 0:
             try:
                 await self._respond_fn(token, [int(notif_id)], choice)
                 await self._refresh_fn()

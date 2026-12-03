@@ -652,8 +652,28 @@ def main(page: ft.Page) -> None:
             ),
             None,
         )
+        if match is None:
+            meds = (session_state.get("extraction_result") or {}).get("medicines") or []
+            med_match = next(
+                (
+                    m
+                    for m in meds
+                    if slot_key in (m.get("time_slots") or [])
+                    or (slot_key == "unscheduled" and not m.get("time_slots"))
+                ),
+                meds[0] if meds else None,
+            )
+            if med_match is not None and med_match.get("id") is not None:
+                match = {
+                    "id": -1,
+                    "medicine_id": int(med_match["id"]),
+                    "medicine_name": med_match.get("name"),
+                    "strength": med_match.get("strength"),
+                    "food_instruction": med_match.get("food_instruction"),
+                    "time_slot": slot_key,
+                }
         if match is not None:
-            await notification_queue.trigger_notification(match)
+            await notification_queue.trigger_notification(match, force_foreground=True)
 
     async def _change_today_notification_time(notif_id: int, new_time_str: str) -> None:
         token = session_state["token"]

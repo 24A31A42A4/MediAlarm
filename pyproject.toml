@@ -10,7 +10,11 @@ authors = [
 dependencies = [
     "flet>=1.1.4",
     "flet-audio",
+    "flet-camera",
     "flet-notifications",
+    "httpx",
+    "pillow",
+    "python-dotenv",
 ]
 
 [dependency-groups]
@@ -29,16 +33,17 @@ testpaths = ["tests"]
 pythonpath = ["frontend", "."]
 
 [tool.flet]
-org = "com.mycompany"
-product = "medialaram"
-company = "Flet"
-copyright = "Copyright (C) 2023-2026 by Flet"
+org = "com.medidrishti"
+product = "MediDrishti AI"
+company = "MediDrishti AI"
+copyright = "Copyright (C) 2026 MediDrishti AI"
 icon_background = "#ffffff"
 
 [tool.flet.app]
 path = "frontend"
 
 [tool.flet.android.permission]
+"android.permission.INTERNET" = true
 "android.permission.CAMERA" = true
 "android.permission.POST_NOTIFICATIONS" = true
 "android.permission.SCHEDULE_EXACT_ALARM" = true

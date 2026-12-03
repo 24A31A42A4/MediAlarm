@@ -5,12 +5,16 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:  # Fallback inside mobile APK if python-dotenv is absent
+    def load_dotenv(*_args: Any, **_kwargs: Any) -> bool:
+        return False
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
-DEFAULT_API_BASE_URL = "http://127.0.0.1:8000"
+DEFAULT_API_BASE_URL = "https://medialaram-production.up.railway.app"
 
 
 class ApiError(Exception):
@@ -23,8 +27,12 @@ class ApiError(Exception):
 
 def get_api_base_url() -> str:
     """Resolve the backend API base URL from .env / environment or default."""
-    load_dotenv(PROJECT_ROOT / ".env")
-    return os.getenv("MEDIDRISHTI_API_URL", DEFAULT_API_BASE_URL).rstrip("/")
+    load_dotenv(PROJECT_ROOT / ".env", override=True)
+    return (
+        os.getenv("MEDIDRISHTI_API_URL")
+        or os.getenv("API_BASE_URL")
+        or DEFAULT_API_BASE_URL
+    ).rstrip("/")
 
 
 async def _request_json(
