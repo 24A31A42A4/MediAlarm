@@ -407,7 +407,7 @@ def _row_to_user(row: sqlite3.Row) -> UserResponse:
         breakfast_time=row["breakfast_time"],
         lunch_time=row["lunch_time"],
         dinner_time=row["dinner_time"],
-        created_at=row["created_at"],
+        created_at=_to_iso(row["created_at"]) or "",
     )
 
 
@@ -518,7 +518,7 @@ def _row_to_image(row: sqlite3.Row) -> UploadedImageResponse:
         file_path=row["file_path"],
         source=row["source"],
         mime_type=row["mime_type"],
-        created_at=row["created_at"],
+        created_at=_to_iso(row["created_at"]) or "",
     )
 
 
@@ -665,7 +665,7 @@ def _row_to_saved_medicine(row: sqlite3.Row) -> SavedMedicineRecord:
         voice_scripts=json.loads(row["voice_scripts_json"] or "{}"),
         verification_status=row["verification_status"],
         language=row["language"],
-        created_at=row["created_at"],
+        created_at=_to_iso(row["created_at"]) or "",
     )
 
 
@@ -685,7 +685,7 @@ def _row_to_notification(row: sqlite3.Row) -> NotificationRecord:
         scheduled_time=row["scheduled_time"],
         status=row["status"],
         responded_at=row["responded_at"],
-        created_at=row["created_at"],
+        created_at=_to_iso(row["created_at"]) or "",
     )
 
 
