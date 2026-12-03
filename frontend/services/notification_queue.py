@@ -312,11 +312,12 @@ class NotificationQueueManager:
         await self._audio.stop()
         token = self._state.get("token")
         new_time_str = (datetime.now() + timedelta(minutes=minutes)).strftime("%I:%M %p")
-        if token:
+        if token and int(notif_id) > 0:
             try:
                 await self._snooze_fn(token, [int(notif_id)], new_time_str)
                 await self._refresh_fn()
                 self._on_ui_refresh()
+                asyncio.create_task(self.sync_os_schedules())
             except Exception as exc:
                 log_debug("QUEUE", f"Snooze failed: {exc}")
         self.triggered_ids.discard(int(notif_id))

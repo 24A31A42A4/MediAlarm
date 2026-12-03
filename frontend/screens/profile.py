@@ -302,9 +302,10 @@ def build_profile_body(
             else:
                 save_button.disabled = False
                 page.update()
-        except ApiError:
+        except ApiError as exc:
             save_button.disabled = False
-            error_text.value = cur_strings["network_error"]
+            detail = f"HTTP {exc.status_code}" if exc.status_code else str(exc)
+            error_text.value = f"{cur_strings['network_error']} ({detail})"
             error_text.visible = True
             page.update()
 

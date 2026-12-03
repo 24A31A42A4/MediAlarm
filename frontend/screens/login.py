@@ -252,8 +252,9 @@ def show_login(
             result = on_verified(state["phone"])
             if inspect.isawaitable(result):
                 await result
-        except ApiError:
-            _set_error(strings["network_error"])
+        except ApiError as exc:
+            detail = f"HTTP {exc.status_code}" if exc.status_code else str(exc)
+            _set_error(f"{strings['network_error']} ({detail})")
         finally:
             hide_loader(page)
             verify_button.disabled = False

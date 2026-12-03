@@ -332,8 +332,9 @@ def show_home(
                 sel_res = on_select_tab("response")
                 if inspect.isawaitable(sel_res):
                     await sel_res
-        except ApiError:
-            error_text.value = strings["network_error"]
+        except ApiError as exc:
+            detail = f"HTTP {exc.status_code}" if exc.status_code else str(exc)
+            error_text.value = f"{strings['network_error']} ({detail})"
             error_text.visible = True
         finally:
             analyze_btn.disabled = False
@@ -350,8 +351,9 @@ def show_home(
                 result = on_delete_image(item)
                 if inspect.isawaitable(result):
                     await result
-            except ApiError:
-                error_text.value = strings["network_error"]
+            except ApiError as exc:
+                detail = f"HTTP {exc.status_code}" if exc.status_code else str(exc)
+                error_text.value = f"{strings['network_error']} ({detail})"
                 error_text.visible = True
                 page.update()
                 return
@@ -852,14 +854,14 @@ def show_home(
                     except ValueError:
                         pass
 
-                    def _on_time_picked(ev: Any) -> None:
+                    async def _on_time_picked(ev: Any) -> None:
                         picked = ev.control.value
                         if picked is None:
                             return
                         formatted = datetime.combine(datetime.today(), picked).strftime("%I:%M %p")
                         res = on_change_today_time(nid, formatted)
                         if inspect.isawaitable(res):
-                            page.run_task(lambda: res)
+                            await res
 
                     tp = ft.TimePicker(value=initial_t, on_change=_on_time_picked)
                     page.show_dialog(tp)
@@ -1228,8 +1230,9 @@ def show_home(
                 res = on_mark_missed_taken([int(notif_id)])
                 if inspect.isawaitable(res):
                     await res
-            except ApiError:
-                error_text.value = strings["network_error"]
+            except ApiError as exc:
+                detail = f"HTTP {exc.status_code}" if exc.status_code else str(exc)
+                error_text.value = f"{strings['network_error']} ({detail})"
                 error_text.visible = True
                 page.update()
                 return

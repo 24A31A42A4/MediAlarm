@@ -117,8 +117,12 @@ class NotificationAudioController:
                 done_event.set()
 
         try:
+            try:
+                await self._audio_player.pause()
+                await self._audio_player.release()
+            except Exception:
+                pass
             self._audio_player.on_state_change = _on_state
-            self._audio_player.src = None
             self._audio_player.autoplay = True
             self._audio_player.src = wav_bytes
             self._page.update()

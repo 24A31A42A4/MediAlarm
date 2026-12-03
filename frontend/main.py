@@ -486,6 +486,7 @@ def main(page: ft.Page) -> None:
             hide_loader(page)
         log_debug("TTS", f"Playing {len(wav_bytes)} WAV bytes via NotificationAudioController")
         session_state["active_wav_bytes"] = wav_bytes
+        await audio_controller.stop()
         await audio_controller.play_bytes(wav_bytes)
 
     async def _delete_medicine(med: dict[str, Any]) -> None:

@@ -553,10 +553,11 @@ def show_selected_photos(
                 result = on_submit(photos)
                 if inspect.isawaitable(result):
                     await result
-            except ApiError:
+            except ApiError as exc:
                 add_another_btn.disabled = False
                 done_btn.disabled = False
-                error_text.value = strings["network_error"]
+                detail = f"HTTP {exc.status_code}" if exc.status_code else str(exc)
+                error_text.value = f"{strings['network_error']} ({detail})"
                 error_text.visible = True
                 page.update()
                 return

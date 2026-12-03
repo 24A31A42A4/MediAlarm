@@ -878,18 +878,17 @@ def snooze_notifications(
     target_date: Optional[date] = None,
     db_path: Optional[Path] = None,
 ) -> list[NotificationRecord]:
-    """Persist snoozed scheduled_time ONLY on today's notification rows (leaving future days untouched)."""
+    """Persist snoozed scheduled_time ONLY on the targeted today notification ID(s) (future days have separate IDs)."""
     normalized = normalize_phone_number(phone_number)
-    today_iso = (target_date or datetime.now().date()).isoformat()
     placeholders = ",".join("?" for _ in notification_ids)
     with get_connection(db_path) as conn:
         conn.execute(
             f"""
             UPDATE notifications
             SET scheduled_time = ?, status = 'pending'
-            WHERE phone_number = ? AND scheduled_date = ? AND id IN ({placeholders})
+            WHERE phone_number = ? AND id IN ({placeholders})
             """,
-            (scheduled_time.strip(), normalized, today_iso, *notification_ids),
+            (scheduled_time.strip(), normalized, *notification_ids),
         )
         rows = conn.execute(
             f"""
