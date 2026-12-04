@@ -9,14 +9,14 @@ from typing import Any, Optional
 import flet as ft
 
 try:
-    from components.layout import make_loading_indicator, make_text
+    from components.layout import make_loading_indicator, make_text, make_theme_toggle_button
     from screens.profile import build_profile_body
     from services.api import ApiError
     from services.i18n import DEFAULT_LANGUAGE, get_strings, infer_time_slots
     from services.logger import clear_debug_logs, get_debug_logs
     from theme import THEME, ThemeTokens
 except ImportError:
-    from frontend.components.layout import make_loading_indicator, make_text
+    from frontend.components.layout import make_loading_indicator, make_text, make_theme_toggle_button
     from frontend.screens.profile import build_profile_body
     from frontend.services.api import ApiError
     from frontend.services.i18n import DEFAULT_LANGUAGE, get_strings, infer_time_slots
@@ -111,6 +111,11 @@ def show_home(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
                 ft.Container(content=brand_left, expand=True),
+                *(
+                    [btn]
+                    if (btn := make_theme_toggle_button(page, tokens=tokens)) is not None
+                    else []
+                ),
                 ft.IconButton(
                     icon=ft.Icons.BUG_REPORT_OUTLINED,
                     icon_color=c.text_secondary,
@@ -653,19 +658,34 @@ def show_home(
                 content=inner,
             )
 
+        def _is_overdue_pending(notif: dict[str, Any]) -> bool:
+            if notif.get("status") != "pending":
+                return False
+            sched_str = str(notif.get("scheduled_time") or "").strip().upper()
+            try:
+                sched_time = datetime.strptime(sched_str, "%I:%M %p").time()
+            except ValueError:
+                return False
+            now_dt = datetime.now()
+            sched_dt = datetime.combine(now_dt.date(), sched_time)
+            return (now_dt - sched_dt).total_seconds() > 180
+
         def _resolve_today_status(med_id: Optional[Any], slot_key: Optional[str]) -> str:
             items = today_notifications or []
             matched = [
-                n.get("status")
+                n
                 for n in items
                 if (med_id is None or n.get("medicine_id") == med_id)
                 and (not slot_key or n.get("time_slot") == slot_key)
             ]
             if not matched:
                 return "pending"
-            if all(st == "taken" for st in matched):
+            statuses = [n.get("status") for n in matched]
+            if all(st == "taken" for st in statuses):
                 return "taken"
-            if any(st == "not_taken" for st in matched):
+            if any(st == "not_taken" for st in statuses) or any(
+                _is_overdue_pending(n) for n in matched
+            ):
                 return "not_taken"
             return "pending"
 
@@ -1241,7 +1261,40 @@ def show_home(
         _sync_view()
         page.update()
 
-    def _build_missed_today_card() -> ft.Container:
+    def _effective_missed_items() -> list[dict[str, Any]]:
+        by_id: dict[Any, dict[str, Any]] = {}
+        ordered: list[dict[str, Any]] = []
+        for item in missed_list:
+            nid = item.get("id")
+            if nid is not None and nid in by_id:
+                continue
+            if nid is not None:
+                by_id[nid] = item
+            ordered.append(item)
+        now_dt = datetime.now()
+        for item in today_notifications or []:
+            if item.get("status") != "pending":
+                continue
+            nid = item.get("id")
+            if nid is not None and nid in by_id:
+                continue
+            sched_str = str(item.get("scheduled_time") or "").strip().upper()
+            try:
+                sched_time = datetime.strptime(sched_str, "%I:%M %p").time()
+            except ValueError:
+                continue
+            if (now_dt - datetime.combine(now_dt.date(), sched_time)).total_seconds() > 180:
+                if nid is not None:
+                    by_id[nid] = item
+                ordered.append(item)
+        return ordered
+
+    def _build_missed_today_card(items_to_show: list[dict[str, Any]]) -> ft.Container:
+        meds_by_id = {
+            m.get("id"): m
+            for m in ((extraction_state.get("data") or {}).get("medicines") or [])
+            if m.get("id") is not None
+        }
         rows: list[ft.Control] = [
             make_text(
                 strings["missed_today_title"],
@@ -1251,11 +1304,17 @@ def show_home(
                 color=c.error,
             )
         ]
-        for item in missed_list:
-            med_label = item.get("medicine_name") or "—"
+        for item in items_to_show:
+            med = meds_by_id.get(item.get("medicine_id")) or {}
+            loc_map = med.get("localized_fields") or {}
+            lang_entry = loc_map.get(language) if isinstance(loc_map, dict) else None
+            if not isinstance(lang_entry, dict):
+                lang_entry = {}
+            med_label = str(lang_entry.get("name") or item.get("medicine_name") or "—")
             if item.get("strength"):
                 med_label = f"{med_label} · {item['strength']}"
-            sub_parts = [p for p in (item.get("scheduled_time"), item.get("dosage")) if p]
+            dosage_val = lang_entry.get("dosage") or item.get("dosage")
+            sub_parts = [p for p in (item.get("scheduled_time"), dosage_val) if p]
             info_col = ft.Column(
                 tight=True,
                 spacing=s.xxs,
@@ -1328,7 +1387,8 @@ def show_home(
             label_ctrl.weight = t.weight_semibold if is_active else t.weight_medium
 
         if tab == "home":
-            if missed_list:
+            effective_missed = _effective_missed_items()
+            if effective_missed:
                 body.alignment = ft.Alignment.CENTER
                 body.padding = ft.Padding.symmetric(horizontal=s.md, vertical=s.md)
                 body.content = ft.Column(
@@ -1337,7 +1397,7 @@ def show_home(
                     spacing=s.md,
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                     controls=[
-                        _build_missed_today_card(),
+                        _build_missed_today_card(effective_missed),
                         error_text,
                         ft.Row(
                             alignment=ft.MainAxisAlignment.CENTER,

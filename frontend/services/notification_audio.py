@@ -163,13 +163,16 @@ class NotificationAudioController:
                 self._audio_player.autoplay = False
                 self._audio_player.src = wav_bytes
                 self._page.update()
+                await asyncio.sleep(0.15)
+                if my_gen != self._generation:
+                    return
                 await asyncio.wait_for(self._audio_player.play(), timeout=15.0)
             except Exception as exc:
                 log_debug("AUDIO", f"audio_player play error: {exc!r}")
                 return
 
         if done_event is not None:
-            max_wait = min(_wav_duration_seconds(wav_bytes) + 10.0, 45.0)
+            max_wait = min(_wav_duration_seconds(wav_bytes) + 1.5, 30.0)
             try:
                 await asyncio.wait_for(done_event.wait(), timeout=max_wait)
             except asyncio.TimeoutError:
@@ -232,9 +235,11 @@ class NotificationAudioController:
                 await self.play_bytes(wav_bytes, wait_for_complete=True)
 
             while my_reminder_id == self._reminder_id:
-                await self.play_bytes(_BELL_WAV_BYTES, wait_for_complete=True)
+                await self.play_bytes(_BELL_WAV_BYTES, wait_for_complete=False)
+                await asyncio.sleep(1.5)
                 if my_reminder_id != self._reminder_id:
                     return
-                await asyncio.sleep(2.5)
+                await self._reset_player()
+                await asyncio.sleep(1.5)
 
         self._loop_task = asyncio.create_task(_runner())

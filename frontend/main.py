@@ -30,6 +30,7 @@ try:
         complete_registration,
         delete_saved_medicine,
         delete_uploaded_image,
+        download_image_content,
         extract_local_medicine_information,
         fetch_auth_status,
         fetch_extraction_status,
@@ -41,6 +42,7 @@ try:
         register_local_images,
         respond_to_notifications,
         snooze_notifications,
+        upload_image_content,
     )
     from services.i18n import DEFAULT_LANGUAGE, get_strings
     from services.local_images import delete_local_image, load_local_image, save_local_image
@@ -52,7 +54,7 @@ try:
     from services.logger import log_debug
     from services.notification_audio import NotificationAudioController
     from services.notification_queue import NotificationQueueManager
-    from theme import THEME, apply_app_theme, sync_web_assets
+    from theme import THEME, ThemeTokens, apply_app_theme, get_theme, sync_web_assets
 except ImportError:
     from frontend.components.layout import make_text
     from frontend.components.loader import hide_loader, show_loader
@@ -67,6 +69,7 @@ except ImportError:
         complete_registration,
         delete_saved_medicine,
         delete_uploaded_image,
+        download_image_content,
         extract_local_medicine_information,
         fetch_auth_status,
         fetch_extraction_status,
@@ -78,6 +81,7 @@ except ImportError:
         register_local_images,
         respond_to_notifications,
         snooze_notifications,
+        upload_image_content,
     )
     from frontend.services.i18n import DEFAULT_LANGUAGE, get_strings
     from frontend.services.local_images import delete_local_image, load_local_image, save_local_image
@@ -89,10 +93,11 @@ except ImportError:
     from frontend.services.logger import log_debug
     from frontend.services.notification_audio import NotificationAudioController
     from frontend.services.notification_queue import NotificationQueueManager
-    from frontend.theme import THEME, apply_app_theme, sync_web_assets
+    from frontend.theme import THEME, ThemeTokens, apply_app_theme, get_theme, sync_web_assets
 
 JWT_STORAGE_KEY = "medidrishti_jwt"
 USER_STORAGE_KEY = "medidrishti_user"
+THEME_STORAGE_KEY = "medidrishti_theme_mode"
 
 
 def main(page: ft.Page) -> None:
@@ -107,6 +112,9 @@ def main(page: ft.Page) -> None:
 
     session_state: dict[str, Any] = {
         "language": DEFAULT_LANGUAGE,
+        "theme_mode": "light",
+        "current_screen": "launcher",
+        "profile_allow_back": False,
         "token": None,
         "user": None,
         "active_tab": "home",
@@ -130,6 +138,10 @@ def main(page: ft.Page) -> None:
         "active_wav_bytes": None,
     }
     page.data = session_state
+
+    def _active_tokens() -> ThemeTokens:
+        return get_theme(session_state["theme_mode"])
+
     audio_controller = NotificationAudioController(
         page,
         audio_player,
@@ -230,7 +242,12 @@ def main(page: ft.Page) -> None:
             records = await fetch_registered_image_records(token)
             hydrated: list[dict[str, Any]] = []
             for rec in records:
-                img_bytes = load_local_image(phone, int(rec["id"]))
+                image_id = int(rec["id"])
+                img_bytes = load_local_image(phone, image_id)
+                if not img_bytes:
+                    img_bytes = await download_image_content(token, image_id)
+                    if img_bytes:
+                        save_local_image(phone, image_id, img_bytes)
                 if img_bytes:
                     hydrated.append({**rec, "bytes": img_bytes, "preview_bytes": img_bytes})
             session_state["uploaded_photos"] = hydrated
@@ -269,10 +286,35 @@ def main(page: ft.Page) -> None:
         on_ui_refresh=lambda: (
             _open_home(session_state["user"]) if session_state.get("user") else None
         ),
-        tokens=THEME,
+        tokens=_active_tokens(),
         check_interval_seconds=30.0,
     )
     page.on_app_lifecycle_state_change = notification_queue.on_lifecycle_change
+
+    def _rerender_current_screen() -> None:
+        scr = session_state.get("current_screen")
+        if scr == "home" and session_state.get("user"):
+            _open_home(session_state["user"])
+        elif scr == "profile":
+            _open_profile(allow_back=bool(session_state.get("profile_allow_back")))
+        elif scr == "login":
+            _open_login(session_state["language"])
+        elif scr == "language":
+            _open_language()
+
+    async def _toggle_theme_mode() -> None:
+        new_mode = "dark" if session_state["theme_mode"] != "dark" else "light"
+        session_state["theme_mode"] = new_mode
+        toks = _active_tokens()
+        apply_app_theme(page, toks, mode=new_mode)
+        notification_queue._tokens = toks
+        _rerender_current_screen()
+        try:
+            await asyncio.wait_for(storage.set(THEME_STORAGE_KEY, new_mode), timeout=2.0)
+        except Exception:
+            pass
+
+    session_state["on_toggle_theme"] = lambda: page.run_task(_toggle_theme_mode)
 
     def _collect_missing_voice_tasks(
         phone: str, meds: list[dict[str, Any]]
@@ -379,16 +421,22 @@ def main(page: ft.Page) -> None:
         phone = (session_state["user"] or {}).get("phone_number")
         if not token or not phone or not photos:
             return
-        show_loader(page, tokens=THEME)
+        show_loader(page, tokens=_active_tokens())
         try:
             reg = await register_local_images(token, photos)
             records = reg.get("images") or []
+            upload_tasks = []
             for photo, rec in zip(photos, records):
                 raw = photo.get("bytes")
                 if not raw and photo.get("path"):
                     raw = Path(photo["path"]).read_bytes()
                 if raw:
-                    save_local_image(phone, int(rec["id"]), raw)
+                    image_id = int(rec["id"])
+                    save_local_image(phone, image_id, raw)
+                    mime = str(rec.get("mime_type") or photo.get("mime_type") or "image/jpeg")
+                    upload_tasks.append(upload_image_content(token, image_id, raw, mime_type=mime))
+            if upload_tasks:
+                await asyncio.gather(*upload_tasks, return_exceptions=True)
             photos.clear()
             await _load_uploaded_images()
         finally:
@@ -400,7 +448,7 @@ def main(page: ft.Page) -> None:
         image_id = item.get("id")
         if not token or not phone or image_id is None:
             return
-        show_loader(page, tokens=THEME)
+        show_loader(page, tokens=_active_tokens())
         try:
             await delete_uploaded_image(token, int(image_id))
             delete_local_image(phone, int(image_id))
@@ -416,7 +464,7 @@ def main(page: ft.Page) -> None:
             return {"medicines": []}
         session_state["today_notifications"].clear()
         session_state["missed_today"].clear()
-        show_loader(page, tokens=THEME)
+        show_loader(page, tokens=_active_tokens())
         try:
             result = await extract_local_medicine_information(
                 token,
@@ -469,7 +517,7 @@ def main(page: ft.Page) -> None:
             log_debug("TTS", f"Loaded voice audio from local storage key={lookup_key}")
         else:
             log_debug("TTS", f"Fetching voice audio args={fetch_kwargs}")
-            show_loader(page, tokens=THEME)
+            show_loader(page, tokens=_active_tokens())
             try:
                 wav_bytes, voice_id = await fetch_notification_voice_audio(token, **fetch_kwargs)
                 if phone and wav_bytes:
@@ -496,7 +544,7 @@ def main(page: ft.Page) -> None:
         if not token or med_id is None:
             return
         await _stop_tts_audio()
-        show_loader(page, tokens=THEME)
+        show_loader(page, tokens=_active_tokens())
         try:
             log_debug("MED", f"Deleting medicine_id={med_id}")
             deleted_voice_ids = await delete_saved_medicine(token, int(med_id))
@@ -534,7 +582,7 @@ def main(page: ft.Page) -> None:
             photos=session_state["medicine_photos"],
             file_picker=file_picker,
             language=session_state["language"],
-            tokens=THEME,
+            tokens=_active_tokens(),
             on_submit=_upload_scanned_images,
             on_done=_on_scan_done,
         )
@@ -560,11 +608,13 @@ def main(page: ft.Page) -> None:
         if not user or not token:
             _open_language()
             return
+        session_state["current_screen"] = "profile"
+        session_state["profile_allow_back"] = allow_back
         show_profile(
             page,
             user=user,
             token=token,
-            tokens=THEME,
+            tokens=_active_tokens(),
             on_back=(lambda: _open_home(session_state["user"] or user)) if allow_back else None,
             on_saved=_on_profile_saved,
             on_logout=_logout,
@@ -682,11 +732,17 @@ def main(page: ft.Page) -> None:
         token = session_state["token"]
         if not token:
             return
-        await snooze_notifications(token, [int(notif_id)], new_time_str)
-        notification_queue.triggered_ids.discard(int(notif_id))
-        await _load_saved_medicines_and_notifications()
-        if session_state["user"]:
-            _open_home(session_state["user"])
+        show_loader(page, tokens=_active_tokens())
+        try:
+            await snooze_notifications(token, [int(notif_id)], new_time_str)
+            notification_queue._exact_due_at.pop(int(notif_id), None)
+            notification_queue.triggered_ids.discard(int(notif_id))
+            await _load_saved_medicines_and_notifications()
+            notification_queue.restart_checker()
+            if session_state["user"]:
+                _open_home(session_state["user"])
+        finally:
+            hide_loader(page)
 
     async def _mark_missed_taken(notification_ids: list[int]) -> None:
         token = session_state["token"]
@@ -698,6 +754,7 @@ def main(page: ft.Page) -> None:
             _open_home(session_state["user"])
 
     def _open_home(user: dict[str, Any]) -> None:
+        session_state["current_screen"] = "home"
         session_state["user"] = user
         session_state["language"] = user.get("language_preference") or session_state["language"]
         notification_queue.start()
@@ -716,13 +773,13 @@ def main(page: ft.Page) -> None:
                 else None
             ),
             token=session_state["token"],
-            tokens=THEME,
+            tokens=_active_tokens(),
             on_open_profile=lambda: _open_profile(allow_back=True),
             on_scan_medicine=_open_scan_medicine,
             on_delete_image=_delete_uploaded_image,
             on_analyze_images=_analyze_gallery_images,
             on_mark_missed_taken=_mark_missed_taken,
-            on_test_slot_reminder=_test_slot_reminder,
+            on_test_slot_reminder=None,
             on_change_today_time=_change_today_notification_time,
             on_listen_medicine=_play_voice_for_medicine,
             on_delete_medicine=_delete_medicine,
@@ -732,10 +789,11 @@ def main(page: ft.Page) -> None:
         )
 
     def _open_language() -> None:
+        session_state["current_screen"] = "language"
         show_language(
             page,
             on_continue=_open_login,
-            tokens=THEME,
+            tokens=_active_tokens(),
             initial_language=session_state["language"],
         )
 
@@ -779,16 +837,26 @@ def main(page: ft.Page) -> None:
         _open_profile(allow_back=False)
 
     def _open_login(selected_language: str) -> None:
+        session_state["current_screen"] = "login"
         session_state["language"] = selected_language
         show_login(
             page,
             language=selected_language,
-            tokens=THEME,
+            tokens=_active_tokens(),
             on_verified=_on_otp_verified,
             on_back=_open_language,
         )
 
     async def _after_launcher() -> None:
+        try:
+            saved_theme = await asyncio.wait_for(storage.get(THEME_STORAGE_KEY), timeout=1.5)
+            if saved_theme in ("light", "dark"):
+                session_state["theme_mode"] = saved_theme
+                toks = _active_tokens()
+                apply_app_theme(page, toks, mode=saved_theme)
+                notification_queue._tokens = toks
+        except Exception:
+            pass
         saved_token, cached_user = await _get_saved_session()
         if saved_token and cached_user is not None and cached_user.get("full_name"):
             session_state["token"] = saved_token
@@ -901,7 +969,7 @@ def main(page: ft.Page) -> None:
     show_launcher(
         page,
         on_complete=_after_launcher,
-        tokens=THEME,
+        tokens=_active_tokens(),
     )
 
 

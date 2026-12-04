@@ -153,6 +153,41 @@ async def register_local_images(
     return dict(response.json())
 
 
+async def upload_image_content(
+    token: str,
+    image_id: int,
+    raw_bytes: bytes,
+    mime_type: str = "image/jpeg",
+) -> dict[str, Any]:
+    """Upload raw image bytes to backend so they are persisted in Supabase Storage."""
+    url = f"{get_api_base_url()}/images/{image_id}/content"
+    headers = {"Authorization": f"Bearer {token}"}
+    ext = "png" if "png" in mime_type.lower() else ("webp" if "webp" in mime_type.lower() else "jpg")
+    files = {"file": (f"image_{image_id}.{ext}", raw_bytes, mime_type or "image/jpeg")}
+    try:
+        client = _get_http_client()
+        response = await client.post(url, headers=headers, files=files, timeout=30.0)
+    except httpx.HTTPError as exc:
+        raise ApiError(str(exc)) from exc
+    if response.status_code >= 400:
+        raise ApiError(response.text, status_code=response.status_code)
+    return dict(response.json())
+
+
+async def download_image_content(token: str, image_id: int) -> bytes | None:
+    """Download raw image bytes from backend cloud storage, or None if unavailable."""
+    url = f"{get_api_base_url()}/images/{image_id}/content"
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        client = _get_http_client()
+        response = await client.get(url, headers=headers, timeout=20.0)
+    except httpx.HTTPError:
+        return None
+    if response.status_code == 200:
+        return bytes(response.content)
+    return None
+
+
 async def fetch_extraction_status(token: str) -> dict[str, Any]:
     """Poll background medicine extraction status for the authenticated user."""
     return await _request_json("GET", "/images/extract-status", token=token)

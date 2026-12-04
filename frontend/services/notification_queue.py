@@ -14,6 +14,7 @@ try:
     from services.notification_audio import NotificationAudioController
     from services.notification_presenter import (
         _resolve_med_display,
+        build_alarm_notification_options,
         show_foreground_dialog,
         show_system_notification,
     )
@@ -24,6 +25,7 @@ except ImportError:
     from frontend.services.notification_audio import NotificationAudioController
     from frontend.services.notification_presenter import (
         _resolve_med_display,
+        build_alarm_notification_options,
         show_foreground_dialog,
         show_system_notification,
     )
@@ -81,6 +83,10 @@ class NotificationQueueManager:
                     try:
                         if not await self._notifications.can_schedule_exact_alarms():
                             await self._notifications.request_exact_alarm_permission()
+                    except Exception:
+                        pass
+                    try:
+                        await self._notifications.request_full_screen_intent_permission()
                     except Exception:
                         pass
                 except Exception as exc:
@@ -168,6 +174,7 @@ class NotificationQueueManager:
                         fn.NotificationAction(id="not_taken", title=strings["not_taken_btn"]),
                         fn.NotificationAction(id="snooze", title=strings["snooze_btn"]),
                     ],
+                    options=build_alarm_notification_options(),
                     schedule_mode=schedule_mode,
                 )
             except Exception as exc:

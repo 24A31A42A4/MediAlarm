@@ -8,6 +8,7 @@ import flet as ft
 
 try:
     from components.layout import make_text
+    from components.loader import hide_loader, show_loader
     from components.profile_form import (
         build_meal_time_fields,
         build_profile_fields,
@@ -20,6 +21,7 @@ try:
     from theme import THEME, ThemeTokens
 except ImportError:
     from frontend.components.layout import make_text
+    from frontend.components.loader import hide_loader, show_loader
     from frontend.components.profile_form import (
         build_meal_time_fields,
         build_profile_fields,
@@ -281,6 +283,7 @@ def build_profile_body(
         full_name, age, gender = parsed
         error_text.visible = False
         save_button.disabled = True
+        show_loader(page, tokens=tokens)
         page.update()
 
         try:
@@ -308,6 +311,8 @@ def build_profile_body(
             error_text.value = f"{cur_strings['network_error']} ({detail})"
             error_text.visible = True
             page.update()
+        finally:
+            hide_loader(page)
 
     save_button.on_click = _handle_save
 

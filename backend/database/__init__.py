@@ -16,6 +16,7 @@ from backend.database.db import (
     register_voice_record,
     save_extracted_medicines_and_notifications,
     save_medicine_image_record,
+    update_medicine_image_file_path,
     update_notifications_status,
 )
 from backend.database.schemas import (
@@ -81,5 +82,6 @@ __all__ = [
     "register_voice_record",
     "save_extracted_medicines_and_notifications",
     "save_medicine_image_record",
+    "update_medicine_image_file_path",
     "update_notifications_status",
 ]

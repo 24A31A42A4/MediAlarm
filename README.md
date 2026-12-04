@@ -23,7 +23,7 @@ For more details on running the app, refer to the [Getting Started Guide](https:
 ### Android
 
 ```bash
-flet build apk -v
+.\.venv\Scripts\flet build apk --arch arm64-v8a --cleanup-app --cleanup-packages -v
 ```
 
 For more details on building and signing `.apk` or `.aab`, refer to the [Android Packaging Guide](https://flet.dev/docs/publish/android/).

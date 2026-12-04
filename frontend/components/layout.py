@@ -191,6 +191,25 @@ def show_page_loader(
     page.update()
 
 
+def make_theme_toggle_button(
+    page: ft.Page,
+    *,
+    tokens: ThemeTokens = THEME,
+) -> ft.IconButton | None:
+    """Return a top-right light/dark mode toggle button when page.data['on_toggle_theme'] is set."""
+    data = getattr(page, "data", None)
+    on_toggle = data.get("on_toggle_theme") if isinstance(data, dict) else None
+    if on_toggle is None:
+        return None
+    is_dark = getattr(page, "theme_mode", ft.ThemeMode.LIGHT) == ft.ThemeMode.DARK
+    return ft.IconButton(
+        icon=ft.Icons.LIGHT_MODE_OUTLINED if is_dark else ft.Icons.DARK_MODE_OUTLINED,
+        icon_color=tokens.colors.text_secondary,
+        icon_size=tokens.sizes.icon_md,
+        on_click=lambda _e: on_toggle(),
+    )
+
+
 def render_centered_mobile_form(
     page: ft.Page,
     controls: list[ft.Control],
@@ -222,12 +241,28 @@ def render_centered_mobile_form(
     page.bottom_appbar = None
     page.floating_action_button = None
     page.controls.clear()
-    page.add(
-        ft.Container(
-            bgcolor=c.bg,
-            alignment=ft.Alignment.CENTER,
-            expand=True,
-            content=card,
-        )
+
+    centered = ft.Container(
+        bgcolor=c.bg,
+        alignment=ft.Alignment.CENTER,
+        expand=True,
+        content=card,
     )
+    toggle_btn = make_theme_toggle_button(page, tokens=tokens)
+    if toggle_btn is not None:
+        page.add(
+            ft.Stack(
+                expand=True,
+                controls=[
+                    centered,
+                    ft.Container(
+                        right=s.md,
+                        top=s.md,
+                        content=toggle_btn,
+                    ),
+                ],
+            )
+        )
+    else:
+        page.add(centered)
     page.update()

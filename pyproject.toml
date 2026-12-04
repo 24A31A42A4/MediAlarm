@@ -47,4 +47,7 @@ path = "frontend"
 "android.permission.CAMERA" = true
 "android.permission.POST_NOTIFICATIONS" = true
 "android.permission.SCHEDULE_EXACT_ALARM" = true
+"android.permission.USE_FULL_SCREEN_INTENT" = true
+"android.permission.WAKE_LOCK" = true
+"android.permission.RECEIVE_BOOT_COMPLETED" = true
 "android.permission.VIBRATE" = true

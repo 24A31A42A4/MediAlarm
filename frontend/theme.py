@@ -114,6 +114,28 @@ class ThemeTokens:
 
 THEME = ThemeTokens()
 
+DARK_COLORS = ColorTokens(
+    bg="#0F172A",
+    surface="#1E293B",
+    surface_alt="#334155",
+    border="#334155",
+    text_primary="#F8FAFC",
+    text_secondary="#94A3B8",
+    accent_purple="#A855F7",
+    accent_blue="#38BDF8",
+    error="#F87171",
+    success="#4ADE80",
+    warning="#FBBF24",
+    shadow="#40000000",
+)
+
+DARK_THEME = ThemeTokens(colors=DARK_COLORS)
+
+
+def get_theme(mode: str = "light") -> ThemeTokens:
+    """Return DARK_THEME for 'dark' or THEME (light) otherwise."""
+    return DARK_THEME if str(mode).strip().lower() == "dark" else THEME
+
 
 def text_style(
     tokens: ThemeTokens = THEME,
@@ -202,12 +224,19 @@ def build_flet_theme(tokens: ThemeTokens = THEME) -> ft.Theme:
     )
 
 
-def apply_app_theme(page: ft.Page, tokens: ThemeTokens = THEME) -> None:
-    """Apply the white light-mode theme end-to-end to a Flet page."""
+def apply_app_theme(
+    page: ft.Page,
+    tokens: ThemeTokens = THEME,
+    *,
+    mode: str = "light",
+) -> None:
+    """Apply light or dark theme end-to-end to a Flet page."""
+    resolved_mode = "dark" if str(mode).strip().lower() == "dark" else "light"
     theme = build_flet_theme(tokens)
-    page.theme_mode = ft.ThemeMode.LIGHT
+    page.theme_mode = ft.ThemeMode.DARK if resolved_mode == "dark" else ft.ThemeMode.LIGHT
     page.bgcolor = tokens.colors.bg
     page.theme = theme
+    page.dark_theme = build_flet_theme(DARK_THEME)
 
 
 def _write_if_changed(path: Path, content: str) -> None:

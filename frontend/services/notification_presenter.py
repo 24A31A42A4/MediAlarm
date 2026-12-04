@@ -20,11 +20,15 @@ def _resolve_med_display(
     notif: dict[str, Any],
     medicines: list[dict[str, Any]],
     uploaded_photos: list[dict[str, Any]],
+    language: str = "en",
 ) -> tuple[str, Any]:
     meds_by_id = {m.get("id"): m for m in medicines if m.get("id") is not None}
     med = meds_by_id.get(notif.get("medicine_id")) or {}
-    loc = med.get("localized_fields") or {}
-    name = str(loc.get("name") or notif.get("medicine_name") or "—")
+    loc_map = med.get("localized_fields") or {}
+    lang_entry = loc_map.get(language) if isinstance(loc_map, dict) else None
+    if not isinstance(lang_entry, dict):
+        lang_entry = {}
+    name = str(lang_entry.get("name") or notif.get("medicine_name") or "—")
     strength = f" ({notif['strength']})" if notif.get("strength") else ""
     label = f"{name}{strength}"
 
@@ -63,7 +67,7 @@ def show_foreground_dialog(
     t = tokens.typography
 
     notif_id = int(notif["id"])
-    med_label, thumb_src = _resolve_med_display(notif, medicines, uploaded_photos)
+    med_label, thumb_src = _resolve_med_display(notif, medicines, uploaded_photos, language)
 
     content_controls: list[ft.Control] = []
     if thumb_src:
@@ -202,6 +206,30 @@ def show_foreground_dialog(
     page.show_dialog(dialog)
 
 
+def build_alarm_notification_options() -> fn.NotificationOptions:
+    """Build high-priority Android alarm channel options with full-screen intent and insistent sound."""
+    channel = fn.NotificationChannel(
+        id="medidrishti_alarm_v1",
+        name="Medicine Alarms",
+        description="High-priority medication reminder alarms",
+        importance=fn.AndroidImportance.MAX,
+        play_sound=True,
+        enable_vibration=True,
+        audio_attributes_usage=fn.AndroidAudioAttributesUsage.ALARM,
+    )
+    return fn.NotificationOptions(
+        android=fn.AndroidOptions(
+            channel=channel,
+            priority=fn.AndroidPriority.MAX,
+            category=fn.AndroidCategory.ALARM,
+            visibility=fn.AndroidVisibility.PUBLIC,
+            full_screen_intent=True,
+            additional_flags=fn.AndroidFlag.INSISTENT,
+            auto_cancel=False,
+        )
+    )
+
+
 async def show_system_notification(
     notifications_service: fn.Notifications,
     *,
@@ -210,10 +238,10 @@ async def show_system_notification(
     uploaded_photos: list[dict[str, Any]],
     language: str,
 ) -> None:
-    """Fire a native Android notification with Taken, Not Taken, and Snooze actions."""
+    """Fire a native Android alarm notification with Taken, Not Taken, and Snooze actions."""
     strings = get_strings(language)
     notif_id = int(notif["id"])
-    med_label, _ = _resolve_med_display(notif, medicines, uploaded_photos)
+    med_label, _ = _resolve_med_display(notif, medicines, uploaded_photos, language)
     food = notif.get("food_instruction")
     body = f"{med_label} — {food}" if food else med_label
     await notifications_service.show(
@@ -226,4 +254,5 @@ async def show_system_notification(
             fn.NotificationAction(id="not_taken", title=strings["not_taken_btn"]),
             fn.NotificationAction(id="snooze", title=strings["snooze_btn"]),
         ],
+        options=build_alarm_notification_options(),
     )

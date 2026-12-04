@@ -630,6 +630,33 @@ def get_user_image_by_id(
     return _row_to_image(row) if row is not None else None
 
 
+def update_medicine_image_file_path(
+    image_id: int,
+    phone_number: str,
+    file_path: str,
+    db_path: Optional[Path] = None,
+) -> Optional[UploadedImageResponse]:
+    """Update the stored object key / file_path for a user's medicine image."""
+    normalized = normalize_phone_number(phone_number)
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE medicine_images
+            SET file_path = ?
+            WHERE id = ? AND phone_number = ?
+            """,
+            (file_path, image_id, normalized),
+        )
+        row = conn.execute(
+            """
+            SELECT id, scan_id, phone_number, file_path, source, mime_type, created_at
+            FROM medicine_images WHERE id = ? AND phone_number = ?
+            """,
+            (image_id, normalized),
+        ).fetchone()
+    return _row_to_image(row) if row is not None else None
+
+
 def delete_user_image_by_id(
     image_id: int,
     phone_number: str,
@@ -954,27 +981,58 @@ def get_voice_record_id(
     return int(row["id"]) if row is not None else None
 
 
+def get_voice_record_by_cache_key(
+    cache_key: str,
+    language: str,
+    db_path: Optional[Path] = None,
+) -> Optional[tuple[int, str]]:
+    """Return (voice_id, file_path) for a cached voice record if present."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, file_path FROM tts_audio_cache WHERE cache_key = ? AND language = ?",
+            (cache_key, language),
+        ).fetchone()
+    if row is None:
+        return None
+    return int(row["id"]), str(row["file_path"] or "local")
+
+
+def list_voice_file_paths_for_medicine(
+    medicine_id: int,
+    db_path: Optional[Path] = None,
+) -> list[str]:
+    """Return stored file_path keys for all voice records linked to a medicine."""
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT file_path FROM tts_audio_cache WHERE medicine_id = ?",
+            (medicine_id,),
+        ).fetchall()
+    return [str(row["file_path"]) for row in rows if row["file_path"]]
+
+
 def register_voice_record(
     cache_key: str,
     language: str,
     *,
     mime_type: str = "audio/wav",
     medicine_id: Optional[int] = None,
+    file_path: Optional[str] = None,
     db_path: Optional[Path] = None,
 ) -> int:
-    """Register a client-stored voice ID in SQLite without saving audio files on backend disk."""
+    """Register or update a voice record in the database."""
     created_at = datetime.now(timezone.utc).isoformat()
+    initial_path = file_path or "local"
     with get_connection(db_path) as conn:
         conn.execute(
             """
             INSERT INTO tts_audio_cache (cache_key, language, file_path, mime_type, medicine_id, created_at)
-            VALUES (?, ?, 'local', ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(cache_key, language) DO UPDATE SET
-                file_path = 'local',
+                file_path = COALESCE(?, tts_audio_cache.file_path),
                 mime_type = excluded.mime_type,
                 medicine_id = COALESCE(excluded.medicine_id, tts_audio_cache.medicine_id)
             """,
-            (cache_key, language, mime_type, medicine_id, created_at),
+            (cache_key, language, initial_path, mime_type, medicine_id, created_at, file_path),
         )
         row = conn.execute(
             "SELECT id FROM tts_audio_cache WHERE cache_key = ? AND language = ?",

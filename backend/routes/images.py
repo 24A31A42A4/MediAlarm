@@ -27,11 +27,19 @@ from backend.database import (
     list_user_images,
     save_extracted_medicines_and_notifications,
     save_medicine_image_record,
+    update_medicine_image_file_path,
 )
+from backend.database.db import normalize_phone_number
 from backend.database.schemas import LocalImageRegisterRequest
 from backend.services.auth_service import get_current_phone
 from backend.services.gemini_service import GeminiServiceError
 from backend.services.information_extraction import extract_medicines_from_images
+from backend.services.supabase_storage import (
+    delete_bytes,
+    download_bytes,
+    get_images_bucket,
+    upload_bytes,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/images", tags=["images"])
@@ -73,6 +81,71 @@ def get_my_uploaded_images(
     return list_user_images(phone_number)
 
 
+def _image_extension_for_mime(mime_type: str) -> str:
+    lowered = (mime_type or "").lower()
+    if "png" in lowered:
+        return ".png"
+    if "webp" in lowered:
+        return ".webp"
+    return ".jpg"
+
+
+@router.post("/{image_id}/content", response_model=UploadedImageResponse)
+async def upload_my_image_content(
+    image_id: int,
+    file: UploadFile = File(...),
+    phone_number: str = Depends(get_current_phone),
+) -> UploadedImageResponse:
+    """Upload raw image bytes to Supabase Storage and save the object key."""
+    record = get_user_image_by_id(image_id, phone_number)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Image not found",
+        )
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Empty image file",
+        )
+    mime = file.content_type or record.mime_type or "image/jpeg"
+    ext = _image_extension_for_mime(mime)
+    object_key = f"{normalize_phone_number(phone_number)}/{image_id}{ext}"
+    uploaded = upload_bytes(get_images_bucket(), object_key, raw_bytes, content_type=mime)
+    if uploaded:
+        updated = update_medicine_image_file_path(image_id, phone_number, object_key)
+        if updated is not None:
+            return updated
+    return record
+
+
+@router.get("/{image_id}/content")
+def download_my_image_content(
+    image_id: int,
+    phone_number: str = Depends(get_current_phone),
+) -> Response:
+    """Download medicine image bytes from Supabase Storage."""
+    record = get_user_image_by_id(image_id, phone_number)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Image not found",
+        )
+    if not record.file_path or record.file_path == "local":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Image content not in cloud storage",
+        )
+    data = download_bytes(get_images_bucket(), record.file_path)
+    if data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Image content not found in cloud storage",
+        )
+    return Response(content=data, media_type=record.mime_type or "image/jpeg")
+
+
 @router.delete("/{image_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_my_uploaded_image(
     image_id: int,
@@ -85,6 +158,8 @@ def delete_my_uploaded_image(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Image not found",
         )
+    if record.file_path and record.file_path != "local":
+        delete_bytes(get_images_bucket(), record.file_path)
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

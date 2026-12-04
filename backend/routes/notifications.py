@@ -19,8 +19,20 @@ from backend.database import (
     register_voice_record,
     update_notifications_status,
 )
-from backend.database.db import delete_saved_medicine, snooze_notifications
+from backend.database.db import (
+    delete_saved_medicine,
+    get_voice_record_by_cache_key,
+    list_voice_file_paths_for_medicine,
+    normalize_phone_number,
+    snooze_notifications,
+)
 from backend.services.auth_service import get_current_phone
+from backend.services.supabase_storage import (
+    delete_bytes,
+    download_bytes,
+    get_voices_bucket,
+    upload_bytes,
+)
 from backend.services.voice_service import (
     SarvamConfigError,
     SarvamRateLimitError,
@@ -147,12 +159,17 @@ def remove_saved_medicine(
     phone_number: str = Depends(get_current_phone),
 ) -> Response:
     """Delete a saved medicine, its scheduled notifications, and its linked voice IDs."""
+    voice_paths = list_voice_file_paths_for_medicine(medicine_id)
     deleted, voice_ids = delete_saved_medicine(phone_number, medicine_id)
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Medicine not found",
         )
+    voices_bucket = get_voices_bucket()
+    for vp in voice_paths:
+        if vp and vp != "local":
+            delete_bytes(voices_bucket, vp)
     headers = (
         {"X-Deleted-Voice-Ids": ",".join(str(vid) for vid in voice_ids)}
         if voice_ids
@@ -250,6 +267,20 @@ def generate_notification_voice(
             )
         script = build_notification_voice_script(matched, language)
 
+    cache_key = hashlib.sha256(f"{script}|{language.value}".encode("utf-8")).hexdigest()
+    voices_bucket = get_voices_bucket()
+    existing = get_voice_record_by_cache_key(cache_key, language.value)
+    if existing is not None:
+        existing_id, existing_path = existing
+        if existing_path and existing_path != "local":
+            cached_audio = download_bytes(voices_bucket, existing_path)
+            if cached_audio:
+                return Response(
+                    content=cached_audio,
+                    media_type="audio/wav",
+                    headers={"X-Voice-Id": str(existing_id)},
+                )
+
     try:
         audio_bytes = synthesize_speech(
             script,
@@ -265,13 +296,21 @@ def generate_notification_voice(
     except SarvamServiceError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    cache_key = hashlib.sha256(f"{script}|{language.value}".encode("utf-8")).hexdigest()
     voice_id = register_voice_record(
         cache_key,
         language.value,
         mime_type="audio/wav",
         medicine_id=payload.medicine_id,
     )
+    object_key = f"{normalize_phone_number(phone_number)}/{voice_id}.wav"
+    if upload_bytes(voices_bucket, object_key, audio_bytes, content_type="audio/wav"):
+        register_voice_record(
+            cache_key,
+            language.value,
+            mime_type="audio/wav",
+            medicine_id=payload.medicine_id,
+            file_path=object_key,
+        )
     return Response(
         content=audio_bytes,
         media_type="audio/wav",
