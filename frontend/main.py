@@ -735,10 +735,9 @@ def main(page: ft.Page) -> None:
         show_loader(page, tokens=_active_tokens())
         try:
             await snooze_notifications(token, [int(notif_id)], new_time_str)
-            notification_queue._exact_due_at.pop(int(notif_id), None)
             notification_queue.triggered_ids.discard(int(notif_id))
             await _load_saved_medicines_and_notifications()
-            notification_queue.restart_checker()
+            await notification_queue.sync_os_schedules()
             if session_state["user"]:
                 _open_home(session_state["user"])
         finally:

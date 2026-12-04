@@ -53,15 +53,17 @@ For every language in voice_scripts ("en", "hi", "te"), ALWAYS follow this exact
 (1) Medicine name & strength first -> (2) tablet sheet colour -> (3) Purpose -> (4) When to take & food instruction -> (5) Dosage & duration -> (6) Key safety warning / when not to take.
 
 STRICT CONSTRAINTS:
-1. ZERO HALLUCINATION: Return null for any field that is missing, obscured, or unreadable. Never guess or invent dosage, when_to_take, food_instruction, or duration.
+1. ZERO HALLUCINATION FOR VISUALS: Do not invent a tablet/sheet colour if it is not visible (return null for color if unclear). For unreadable or non-medical images, return {"medicines": []}.
 2. Tablet & Sheet Color Rule: Report ONLY the actual visible colour of the tablet, capsule, or liquid if directly visible, OR the visible colour/appearance of the tablet sheet / blister strip / box if the tablet itself is inside packaging (clearly stating e.g. "White tablet" or "Silver/white tablet sheet" when visible). NEVER invent or guess a colour that is not clearly visible in the image; if unclear, return null.
 3. Brand & Numeric Accuracy: Keep medicine names and strengths (e.g., "500 mg", "250 mg") accurate using their printed spelling and numeric units; never translate brand names or numbers.
 4. Safety & Patient Context: Keep purpose and when_not_to_take short, simple, elderly-friendly, and grounded in verified facts. If patient age or gender is provided, include relevant age/sex-specific precautions only when verified for this medicine.
-5. Meal-Aligned Timing: When timing/frequency or food instructions (e.g., morning/afternoon/night, 1-0-1, before/after food) are visibly present AND the patient's meal timings are provided, state the exact recommended clock time(s) in when_to_take based on those meal timings. Never invent timing if none is visible.
-6. Set time_slots to the applicable subset of ["morning", "afternoon", "evening"] matching when_to_take (use [] if when_to_take is null).
+5. Meal-Aligned Timing & Clinical Estimate:
+   - When timing/frequency or food instructions (e.g., morning/afternoon/night, 1-0-1, before/after food) are visibly present AND the patient's meal timings are provided, state the exact recommended clock time(s) in when_to_take based on those meal timings.
+   - If NO timing is printed/visible on the medicine strip/box for an identified medicine, DO NOT return null for when_to_take or [] for time_slots; instead, provide a safe standard clinical timing estimate from your medical knowledge for that medicine (aligned to the patient's meal times if provided, and briefly noting e.g. "typical schedule, confirm with doctor"). Also estimate standard food_instruction if clinically well-established and not printed.
+6. Set time_slots to the applicable subset of ["morning", "afternoon", "evening"] matching when_to_take (never leave empty for an identified medicine).
 7. Always set verification_status to "pending".
 8. Map each medicine to its exact integer image_id(s) from the labeled inputs ("Image 1 (image_id=...):").
-9. In voice_scripts ("en", "hi", "te"), state ONLY verified/visible facts—never invent unverified details in the spoken scripts."""
+9. In voice_scripts ("en", "hi", "te"), state ONLY verified/visible facts and the meal-aligned timing (noting if it is a typical schedule when not printed on the pack)."""
 
 
 def _format_user_context(user_profile: Optional[UserResponse | dict[str, Any]]) -> str:
@@ -116,7 +118,9 @@ def build_medicine_extraction_prompt(
         f"Write explanatory fields (color, purpose, when_to_take, when_not_to_take, "
         f"food_instruction, dosage, duration) in short, simple, elderly-friendly {target_language}.\n"
         "If timing/food instructions appear in the image(s) and meal times are provided above, "
-        "state the exact recommended time(s) in when_to_take using those Tiffin, Lunch, and Evening/Dinner times, "
+        "state the exact recommended time(s) in when_to_take using those Tiffin, Lunch, and Evening/Dinner times. "
+        "If no timing is printed on the medicine, provide a standard clinical timing estimate from medical knowledge "
+        "(aligned to the patient's meal times if provided, noting it as a typical schedule) instead of null, "
         'and set time_slots from ["morning", "afternoon", "evening"].\n'
         "Keep medicine name, strength, and numeric values unchanged.\n"
         'If an image does not contain a medicine/prescription or is unreadable, return {"medicines": []}.\n'
