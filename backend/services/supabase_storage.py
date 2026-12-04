@@ -17,12 +17,20 @@ logger = logging.getLogger(__name__)
 
 def get_images_bucket() -> str:
     """Return the configured Supabase Storage bucket name for medicine images."""
-    return (os.getenv("SUPABASE_IMAGES_BUCKET") or "medicine-images").strip() or "medicine-images"
+    return (
+        os.getenv("SUPABASE_IMAGES_BUCKET")
+        or os.getenv("SUPABASE_STORAGE_BUCKET")
+        or "medicine-images"
+    ).strip() or "medicine-images"
 
 
 def get_voices_bucket() -> str:
     """Return the configured Supabase Storage bucket name for voice audio files."""
-    return (os.getenv("SUPABASE_VOICES_BUCKET") or "medicine-voices").strip() or "medicine-voices"
+    return (
+        os.getenv("SUPABASE_VOICES_BUCKET")
+        or os.getenv("SUPABASE_STORAGE_BUCKET")
+        or "medicine-voices"
+    ).strip() or "medicine-voices"
 
 
 def is_storage_configured() -> bool:

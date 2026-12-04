@@ -111,7 +111,7 @@ async def upload_my_image_content(
         )
     mime = file.content_type or record.mime_type or "image/jpeg"
     ext = _image_extension_for_mime(mime)
-    object_key = f"{normalize_phone_number(phone_number)}/{image_id}{ext}"
+    object_key = f"images/{normalize_phone_number(phone_number)}/{image_id}{ext}"
     uploaded = upload_bytes(get_images_bucket(), object_key, raw_bytes, content_type=mime)
     if uploaded:
         updated = update_medicine_image_file_path(image_id, phone_number, object_key)

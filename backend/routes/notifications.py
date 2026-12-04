@@ -302,7 +302,7 @@ def generate_notification_voice(
         mime_type="audio/wav",
         medicine_id=payload.medicine_id,
     )
-    object_key = f"{normalize_phone_number(phone_number)}/{voice_id}.wav"
+    object_key = f"voices/{normalize_phone_number(phone_number)}/{voice_id}.wav"
     if upload_bytes(voices_bucket, object_key, audio_bytes, content_type="audio/wav"):
         register_voice_record(
             cache_key,
