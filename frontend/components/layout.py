@@ -42,6 +42,8 @@ def make_text(
     weight: ft.FontWeight | None = None,
     color: str | None = None,
     visible: bool = True,
+    expand: bool | None = None,
+    text_align: ft.TextAlign | None = None,
 ) -> ft.Text:
     """Create a Text control bound to THEME font family, fallbacks, size, and color."""
     t = tokens.typography
@@ -62,6 +64,8 @@ def make_text(
             color=resolved_color,
         ),
         visible=visible,
+        expand=expand,
+        text_align=text_align,
     )
 
 
