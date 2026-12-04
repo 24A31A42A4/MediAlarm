@@ -62,8 +62,10 @@ class NotificationQueueManager:
         self.active_notif: Optional[dict[str, Any]] = None
         self.triggered_ids: set[int] = set()
         self._loop_task: Optional[asyncio.Task[Any]] = None
+        self._pending_native_event: Optional[tuple[int, str]] = None
 
         self._notifications.on_action = self.handle_native_action
+        self._notifications.on_tap = self.handle_native_tap
 
     def on_lifecycle_change(self, e: Any) -> None:
         raw_state = str(getattr(e, "state", "") or "").lower()
@@ -327,23 +329,15 @@ class NotificationQueueManager:
         await self._audio.stop()
         self.active_notif = None
 
-    async def handle_native_action(self, e: Any) -> None:
-        action_id = getattr(e, "action_id", None)
-        raw_payload = getattr(e, "payload", None)
-        if action_id not in {"taken", "not_taken", "snooze"} or not raw_payload:
-            return
-        try:
-            data = json.loads(raw_payload)
-            notif_id = int(data["notification_id"])
-        except Exception:
-            return
-
+    async def _execute_native_event(self, notif_id: int, action_id: str) -> None:
         if action_id in {"taken", "not_taken"}:
             await self.handle_respond(notif_id, action_id)
             return
 
-        # Snooze tapped from native system notification: stop bell, bring app up, open snooze picker
+        # Tap on body ("open") or "snooze" button: ensure data is loaded, bring up dialog
         await self._audio.stop()
+        if not (self._state.get("today_notifications") or []):
+            await self._refresh_fn()
         target = next(
             (
                 item
@@ -357,4 +351,46 @@ class NotificationQueueManager:
                 await self._page.window.to_front()
             except Exception:
                 pass
-            await self.trigger_notification(target, open_snooze=True)
+            await self.trigger_notification(
+                target,
+                open_snooze=(action_id == "snooze"),
+                force_foreground=True,
+            )
+
+    async def process_pending_native_action(self) -> None:
+        """Execute any notification tap/action that arrived during cold app startup."""
+        pending = self._pending_native_event
+        if pending is None or not self._state.get("token"):
+            return
+        self._pending_native_event = None
+        notif_id, action_id = pending
+        await self._execute_native_event(notif_id, action_id)
+
+    async def handle_native_tap(self, e: Any) -> None:
+        raw_payload = getattr(e, "payload", None)
+        if not raw_payload:
+            return
+        try:
+            data = json.loads(raw_payload)
+            notif_id = int(data["notification_id"])
+        except Exception:
+            return
+        if not self._state.get("token"):
+            self._pending_native_event = (notif_id, "open")
+            return
+        await self._execute_native_event(notif_id, "open")
+
+    async def handle_native_action(self, e: Any) -> None:
+        action_id = getattr(e, "action_id", None)
+        raw_payload = getattr(e, "payload", None)
+        if action_id not in {"taken", "not_taken", "snooze"} or not raw_payload:
+            return
+        try:
+            data = json.loads(raw_payload)
+            notif_id = int(data["notification_id"])
+        except Exception:
+            return
+        if not self._state.get("token"):
+            self._pending_native_event = (notif_id, action_id)
+            return
+        await self._execute_native_event(notif_id, action_id)

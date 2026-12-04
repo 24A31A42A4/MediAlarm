@@ -95,25 +95,58 @@ class _PgConnection:
         self._conn.close()
 
 
+_PG_POOLS: dict[str, Any] = {}
+
+
+def _get_pg_pool(db_url: str) -> Any:
+    """Return or initialize a persistent psycopg_pool.ConnectionPool for db_url."""
+    pool = _PG_POOLS.get(db_url)
+    if pool is None:
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
+
+        pool = ConnectionPool(
+            db_url,
+            min_size=1,
+            max_size=5,
+            max_lifetime=300,
+            kwargs={"row_factory": dict_row, "prepare_threshold": None},
+        )
+        _PG_POOLS[db_url] = pool
+    return pool
+
+
 @contextmanager
 def get_connection(db_path: Optional[Path] = None) -> Iterator[Any]:
-    """Yield a configured PostgreSQL (Supabase) or SQLite connection and close it cleanly."""
+    """Yield a pooled PostgreSQL (Supabase) or SQLite connection cleanly."""
     db_url = resolve_database_url(db_path)
     if db_url:
-        import psycopg
-        from psycopg.rows import dict_row
-
-        raw_conn = psycopg.connect(db_url, row_factory=dict_row, prepare_threshold=None)
-        conn = _PgConnection(raw_conn)
         try:
-            yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-        return
+            pool = _get_pg_pool(db_url)
+            with pool.connection() as raw_conn:
+                conn = _PgConnection(raw_conn)
+                try:
+                    yield conn
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+            return
+        except ImportError:
+            import psycopg
+            from psycopg.rows import dict_row
+
+            raw_conn = psycopg.connect(db_url, row_factory=dict_row, prepare_threshold=None)
+            conn = _PgConnection(raw_conn)
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+            return
 
     resolved = resolve_db_path(db_path)
     resolved.parent.mkdir(parents=True, exist_ok=True)

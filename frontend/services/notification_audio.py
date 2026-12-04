@@ -84,6 +84,29 @@ class NotificationAudioController:
         self._fetch_voice_fn = fetch_voice_fn
         self._loop_task: Optional[asyncio.Task[Any]] = None
         self._active_wav_bytes: Optional[bytes] = None
+        self._play_lock = asyncio.Lock()
+        self._generation: int = 0
+        self._reminder_id: int = 0
+
+    async def _reset_player(self) -> None:
+        try:
+            self._audio_player.on_state_change = None
+        except Exception:
+            pass
+        if getattr(self._page, "web", False) and winsound is not None and sys.platform == "win32":
+            try:
+                winsound.PlaySound(None, 0)
+            except Exception:
+                pass
+            return
+        try:
+            await asyncio.wait_for(self._audio_player.pause(), timeout=2.0)
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(self._audio_player.release(), timeout=2.0)
+        except Exception:
+            pass
 
     async def play_bytes(
         self,
@@ -92,7 +115,10 @@ class NotificationAudioController:
         wait_for_complete: bool = False,
     ) -> None:
         """Play raw WAV bytes once (via flet_audio on Android/mobile, winsound on Windows web)."""
+        self._generation += 1
+        my_gen = self._generation
         self._active_wav_bytes = wav_bytes
+
         if getattr(self._page, "web", False) and winsound is not None and sys.platform == "win32":
             try:
                 winsound.PlaySound(None, 0)
@@ -110,39 +136,52 @@ class NotificationAudioController:
         def _on_state(e: Any) -> None:
             state_val = getattr(e, "state", None)
             log_debug("AUDIO", f"Audio state changed: {state_val}")
-            if done_event is not None and (
+            is_done = (
                 state_val == fa.AudioState.COMPLETED
                 or str(state_val).lower().endswith("completed")
-            ):
-                done_event.set()
+            )
+            if is_done:
+                if done_event is not None:
+                    done_event.set()
+                elif my_gen == self._generation:
+                    async def _release_after_done() -> None:
+                        if my_gen == self._generation:
+                            await self._reset_player()
+                    try:
+                        self._page.run_task(_release_after_done)
+                    except Exception:
+                        pass
 
-        try:
+        async with self._play_lock:
+            if my_gen != self._generation:
+                return
+            await self._reset_player()
+            if my_gen != self._generation:
+                return
             try:
-                await self._audio_player.pause()
-                await self._audio_player.release()
-            except Exception:
+                self._audio_player.on_state_change = _on_state
+                self._audio_player.autoplay = False
+                self._audio_player.src = wav_bytes
+                self._page.update()
+                await asyncio.wait_for(self._audio_player.play(), timeout=15.0)
+            except Exception as exc:
+                log_debug("AUDIO", f"audio_player play error: {exc!r}")
+                return
+
+        if done_event is not None:
+            max_wait = min(_wav_duration_seconds(wav_bytes) + 10.0, 45.0)
+            try:
+                await asyncio.wait_for(done_event.wait(), timeout=max_wait)
+            except asyncio.TimeoutError:
                 pass
-            self._audio_player.on_state_change = _on_state
-            self._audio_player.autoplay = True
-            self._audio_player.src = wav_bytes
-            self._page.update()
-            if done_event is not None:
-                max_wait = min(_wav_duration_seconds(wav_bytes) + 10.0, 45.0)
-                try:
-                    await asyncio.wait_for(done_event.wait(), timeout=max_wait)
-                except asyncio.TimeoutError:
-                    pass
-        except Exception as exc:
-            log_debug("AUDIO", f"audio_player play error: {exc!r}")
-        finally:
-            if wait_for_complete:
-                try:
-                    self._audio_player.on_state_change = None
-                except Exception:
-                    pass
+            finally:
+                if my_gen == self._generation:
+                    await self._reset_player()
 
     async def stop(self) -> None:
         """Immediately stop any playing voice, bell chime, and background repeat loop."""
+        self._generation += 1
+        self._reminder_id += 1
         if self._loop_task and not self._loop_task.done():
             self._loop_task.cancel()
             try:
@@ -151,20 +190,7 @@ class NotificationAudioController:
                 pass
         self._loop_task = None
         self._active_wav_bytes = None
-        try:
-            self._audio_player.on_state_change = None
-        except Exception:
-            pass
-        if getattr(self._page, "web", False) and winsound is not None and sys.platform == "win32":
-            try:
-                winsound.PlaySound(None, 0)
-            except Exception:
-                pass
-        try:
-            await self._audio_player.pause()
-            await self._audio_player.release()
-        except Exception:
-            pass
+        await self._reset_player()
 
     async def start_reminder(
         self,
@@ -176,6 +202,7 @@ class NotificationAudioController:
     ) -> None:
         """Play the medicine voice once, then ring the bell repeatedly until stop() is called."""
         await self.stop()
+        my_reminder_id = self._reminder_id
 
         async def _runner() -> None:
             lookup_key = f"med:{int(medicine_id)}:{language}"
@@ -198,11 +225,16 @@ class NotificationAudioController:
                 except Exception as exc:
                     log_debug("AUDIO", f"Fallback voice fetch failed ({lookup_key}): {exc}")
 
+            if my_reminder_id != self._reminder_id:
+                return
+
             if wav_bytes:
                 await self.play_bytes(wav_bytes, wait_for_complete=True)
 
-            while True:
+            while my_reminder_id == self._reminder_id:
                 await self.play_bytes(_BELL_WAV_BYTES, wait_for_complete=True)
+                if my_reminder_id != self._reminder_id:
+                    return
                 await asyncio.sleep(2.5)
 
         self._loop_task = asyncio.create_task(_runner())

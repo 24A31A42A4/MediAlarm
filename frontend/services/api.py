@@ -1,5 +1,6 @@
 """Async HTTP API client for MediDrishti AI backend."""
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,21 @@ def get_api_base_url() -> str:
     ).rstrip("/")
 
 
+_HTTP_CLIENTS: dict[int, httpx.AsyncClient] = {}
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Return a persistent keep-alive httpx.AsyncClient per running event loop."""
+    loop_id = id(asyncio.get_running_loop())
+    client = _HTTP_CLIENTS.get(loop_id)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+        )
+        _HTTP_CLIENTS[loop_id] = client
+    return client
+
+
 async def _request_json(
     method: str,
     path: str,
@@ -49,8 +65,10 @@ async def _request_json(
 
     url = f"{get_api_base_url()}{path}"
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.request(method, url, json=json_body, headers=headers)
+        client = _get_http_client()
+        response = await client.request(
+            method, url, json=json_body, headers=headers, timeout=timeout
+        )
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
 
@@ -124,8 +142,10 @@ async def register_local_images(
         for p in photos
     ]
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(url, headers=headers, json={"items": items})
+        client = _get_http_client()
+        response = await client.post(
+            url, headers=headers, json={"items": items}, timeout=15.0
+        )
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
     if response.status_code >= 400:
@@ -143,8 +163,8 @@ async def fetch_registered_image_records(token: str) -> list[dict[str, Any]]:
     url = f"{get_api_base_url()}/images"
     headers = {"Authorization": f"Bearer {token}"}
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.get(url, headers=headers)
+        client = _get_http_client()
+        response = await client.get(url, headers=headers, timeout=15.0)
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
     if response.status_code >= 400:
@@ -157,8 +177,8 @@ async def delete_uploaded_image(token: str, image_id: int) -> None:
     url = f"{get_api_base_url()}/images/{image_id}"
     headers = {"Authorization": f"Bearer {token}"}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.delete(url, headers=headers)
+        client = _get_http_client()
+        response = await client.delete(url, headers=headers, timeout=10.0)
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
 
@@ -195,13 +215,14 @@ async def extract_local_medicine_information(
         data_payload["language"] = language
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            response = await client.post(
-                url,
-                headers=headers,
-                files=files_payload,
-                data=data_payload,
-            )
+        client = _get_http_client()
+        response = await client.post(
+            url,
+            headers=headers,
+            files=files_payload,
+            data=data_payload,
+            timeout=120.0,
+        )
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
     if response.status_code >= 400:
@@ -224,8 +245,8 @@ async def fetch_saved_medicines(token: str) -> list[dict[str, Any]]:
     url = f"{get_api_base_url()}/notifications/medicines"
     headers = {"Authorization": f"Bearer {token}"}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(url, headers=headers)
+        client = _get_http_client()
+        response = await client.get(url, headers=headers, timeout=10.0)
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
     if response.status_code >= 400:
@@ -242,12 +263,13 @@ async def respond_to_notifications(
     url = f"{get_api_base_url()}/notifications/respond"
     headers = {"Authorization": f"Bearer {token}"}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                url,
-                headers=headers,
-                json={"notification_ids": notification_ids, "status": status},
-            )
+        client = _get_http_client()
+        response = await client.post(
+            url,
+            headers=headers,
+            json={"notification_ids": notification_ids, "status": status},
+            timeout=10.0,
+        )
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
     if response.status_code >= 400:
@@ -264,15 +286,16 @@ async def snooze_notifications(
     url = f"{get_api_base_url()}/notifications/snooze"
     headers = {"Authorization": f"Bearer {token}"}
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(
-                url,
-                headers=headers,
-                json={
-                    "notification_ids": notification_ids,
-                    "scheduled_time": scheduled_time,
-                },
-            )
+        client = _get_http_client()
+        response = await client.post(
+            url,
+            headers=headers,
+            json={
+                "notification_ids": notification_ids,
+                "scheduled_time": scheduled_time,
+            },
+            timeout=15.0,
+        )
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
     if response.status_code >= 400:
@@ -285,8 +308,8 @@ async def delete_saved_medicine(token: str, medicine_id: int) -> list[int]:
     url = f"{get_api_base_url()}/notifications/medicines/{medicine_id}"
     headers = {"Authorization": f"Bearer {token}"}
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.delete(url, headers=headers)
+        client = _get_http_client()
+        response = await client.delete(url, headers=headers, timeout=15.0)
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
     if response.status_code >= 400:
@@ -316,12 +339,13 @@ async def fetch_notification_voice_audio(
     if language is not None:
         payload["language"] = language
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                url,
-                headers=headers,
-                json=payload,
-            )
+        client = _get_http_client()
+        response = await client.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=30.0,
+        )
     except httpx.HTTPError as exc:
         raise ApiError(str(exc)) from exc
     if response.status_code >= 400:
