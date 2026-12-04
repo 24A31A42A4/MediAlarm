@@ -232,20 +232,31 @@ async def extract_local_medicine_information(
     *,
     language: str | None = None,
 ) -> dict[str, Any]:
-    """Send client-stored binary image bytes directly to Gemini without storing on backend disk."""
+    """Send cloud photo IDs and attach only local photo bytes."""
     url = f"{get_api_base_url()}/images/extract-local"
     headers = {"Authorization": f"Bearer {token}"}
     files_payload: list[tuple[str, tuple[str, bytes, str]]] = []
     image_id_values: list[str] = []
+    stored_image_ids: list[str] = []
     for idx, photo in enumerate(photos):
         raw_bytes = photo.get("bytes")
         img_id = photo.get("id")
-        if not raw_bytes or img_id is None:
+        if img_id is None:
             continue
+        if photo.get("file_path") and photo["file_path"] != "local":
+            stored_image_ids.append(str(int(img_id)))
+            continue
+        if not raw_bytes:
+            raise ApiError("A local medicine photo is missing")
         mime_type = str(photo.get("mime_type") or "image/jpeg")
         files_payload.append(("files", (f"med_{idx}.jpg", raw_bytes, mime_type)))
         image_id_values.append(str(int(img_id)))
-    data_payload: dict[str, Any] = {"image_ids": image_id_values}
+    if not image_id_values and not stored_image_ids:
+        raise ApiError("No medicine photos selected")
+    data_payload: dict[str, Any] = {
+        "image_ids": image_id_values,
+        "stored_image_ids": stored_image_ids,
+    }
     if language is not None:
         data_payload["language"] = language
 

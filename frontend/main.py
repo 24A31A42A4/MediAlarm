@@ -469,40 +469,33 @@ def main(page: ft.Page) -> None:
         token = session_state["token"]
         if not token or not session_state["uploaded_photos"]:
             return {"medicines": []}
-        session_state["today_notifications"].clear()
-        session_state["missed_today"].clear()
         show_loader(page, tokens=_active_tokens())
         try:
-            result = await extract_local_medicine_information(
+            await extract_local_medicine_information(
                 token,
                 session_state["uploaded_photos"],
                 language=session_state["language"],
             )
-            if result.get("status") == "processing":
-                for _ in range(60):
-                    await asyncio.sleep(1.0)
-                    st = await fetch_extraction_status(token)
-                    if st.get("status") != "processing":
-                        if st.get("status") == "error" and st.get("error"):
-                            raise ApiError(str(st["error"]))
-                        break
+            for _ in range(60):
+                await asyncio.sleep(1.0)
+                status = await fetch_extraction_status(token)
+                if status.get("status") == "done":
+                    break
+                if status.get("status") != "processing":
+                    raise ApiError(str(status.get("error") or "Analysis did not complete"))
+            else:
+                raise ApiError("Still waiting for the analysis result")
+
+            result = {"medicines": await fetch_saved_medicines(token)}
+            if session_state["token"] != token:
+                raise ApiError("Your session changed during analysis")
             session_state["extraction_result"] = result
+            session_state["response_loaded"] = True
+            session_state["dashboard_loaded"] = False
             session_state["active_tab"] = "response"
-            await _load_saved_medicines_and_notifications()
-            strings = get_strings(session_state["language"])
-            page.show_dialog(
-                ft.SnackBar(
-                    content=make_text(
-                        strings["reminder_set_msg"],
-                        tokens=THEME,
-                        size=THEME.typography.label,
-                        color=THEME.colors.bg,
-                    ),
-                    bgcolor=THEME.colors.accent_purple,
-                    duration=2500,
-                )
-            )
-            return session_state["extraction_result"] or result
+            asyncio.create_task(_lazy_load_home_notifications())
+            _start_voice_sync_if_needed()
+            return result
         finally:
             hide_loader(page)
 

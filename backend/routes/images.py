@@ -15,12 +15,12 @@ from fastapi import (
     status,
 )
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from backend.database import (
     LanguagePreference,
     ScanUploadResponse,
     UploadedImageResponse,
-    clear_user_medicines_and_notifications,
     delete_user_image_by_id,
     get_user,
     get_user_image_by_id,
@@ -167,12 +167,18 @@ def delete_my_uploaded_image(
 def _run_medicine_extraction_bg(
     phone_number: str,
     user: object,
-    image_inputs: list[tuple[bytes, str]],
+    image_sources: list[tuple[bytes | str, str]],
     image_ids: list[int],
     resolved_language: LanguagePreference,
 ) -> None:
     """Run Gemini extraction in background and persist medicines to SQLite even if client disconnects."""
     try:
+        image_inputs = []
+        for source, mime_type in image_sources:
+            data = download_bytes(get_images_bucket(), source) if isinstance(source, str) else source
+            if not data:
+                raise ValueError("Could not read a stored medicine photo")
+            image_inputs.append((data, mime_type))
         result = extract_medicines_from_images(
             image_inputs,
             image_ids=image_ids,
@@ -209,39 +215,51 @@ def get_extraction_status(
 @router.post("/extract-local", status_code=status.HTTP_202_ACCEPTED)
 async def extract_local_medicine_information(
     background_tasks: BackgroundTasks,
-    files: list[UploadFile] = File(...),
-    image_ids: list[int] = Form(...),
+    files: list[UploadFile] | None = File(default=None),
+    image_ids: list[int] | None = Form(default=None),
+    stored_image_ids: list[int] | None = Form(default=None),
     language: str | None = Form(default=None),
     phone_number: str = Depends(get_current_phone),
 ) -> JSONResponse:
-    """Clear prior user medicines/notifications and run Gemini extraction asynchronously."""
-    if not files or len(files) != len(image_ids):
+    """Analyze cloud photos by ID and accept bytes for local photos."""
+    files = files or []
+    image_ids = image_ids or []
+    stored_image_ids = stored_image_ids or []
+    all_ids = image_ids + stored_image_ids
+    if not all_ids or len(files) != len(image_ids) or len(set(all_ids)) != len(all_ids):
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="files and image_ids must be non-empty and equal length",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid image selection",
         )
-    user = get_user(phone_number)
+    user = await run_in_threadpool(get_user, phone_number)
     if user is None:
         from backend.database.db import create_user
         from backend.database.schemas import RegistrationRequest
 
-        user = create_user(RegistrationRequest(phone_number=phone_number))
+        user = await run_in_threadpool(create_user, RegistrationRequest(phone_number=phone_number))
 
-    image_inputs: list[tuple[bytes, str]] = []
+    records = {
+        record.id: record
+        for record in await run_in_threadpool(list_user_images, phone_number)
+    }
+    if any(image_id not in records for image_id in all_ids):
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    image_sources: list[tuple[bytes | str, str]] = []
     for upload, img_id in zip(files, image_ids):
-        record = get_user_image_by_id(int(img_id), phone_number)
-        if record is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Image not found",
-            )
+        record = records[img_id]
         raw_bytes = await upload.read()
         if not raw_bytes:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Uploaded image file is empty",
             )
-        image_inputs.append((raw_bytes, upload.content_type or record.mime_type or "image/jpeg"))
+        image_sources.append((raw_bytes, upload.content_type or record.mime_type or "image/jpeg"))
+    for image_id in stored_image_ids:
+        record = records[image_id]
+        if not record.file_path or record.file_path == "local":
+            raise HTTPException(status_code=409, detail="Photo is only available locally")
+        image_sources.append((record.file_path, record.mime_type or "image/jpeg"))
 
     try:
         resolved_language = (
@@ -255,15 +273,15 @@ async def extract_local_medicine_information(
             detail=f"Unsupported language: {language}",
         ) from exc
 
-    # Clear old notifications/medicines for this phone before triggering Gemini
-    clear_user_medicines_and_notifications(phone_number)
+    if _EXTRACTION_STATUS.get(phone_number, {}).get("status") == "processing":
+        raise HTTPException(status_code=409, detail="Analysis already in progress")
     _EXTRACTION_STATUS[phone_number] = {"status": "processing", "count": 0, "error": None}
     background_tasks.add_task(
         _run_medicine_extraction_bg,
         phone_number,
         user,
-        image_inputs,
-        [int(i) for i in image_ids],
+        image_sources,
+        all_ids,
         resolved_language,
     )
     return JSONResponse(
