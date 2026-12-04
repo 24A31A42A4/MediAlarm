@@ -372,3 +372,43 @@ class NotificationVoiceRequest(BaseModel):
     medicine_id: Optional[int] = None
     time_slot: Optional[Literal["morning", "afternoon", "evening", "unscheduled"]] = None
     language: Optional[LanguagePreference] = None
+
+
+class MedicineAdherenceItem(BaseModel):
+    """Per-medicine adherence breakdown for a month."""
+
+    medicine_id: int
+    medicine_name: str
+    strength: Optional[str] = None
+    taken: int = 0
+    not_taken: int = 0
+    pending: int = 0
+    total: int = 0
+    adherence_pct: int = 0
+
+
+class DailyAdherenceItem(BaseModel):
+    """Daily adherence summary within the requested month."""
+
+    date: str
+    taken: int = 0
+    not_taken: int = 0
+    pending: int = 0
+    total: int = 0
+
+
+class MonthlyAnalyticsResponse(BaseModel):
+    """Monthly and all-time adherence analytics for the Dashboard tab."""
+
+    month: str
+    total_scheduled: int = 0
+    taken_count: int = 0
+    not_taken_count: int = 0
+    pending_count: int = 0
+    adherence_pct: int = 0
+    ever_total: int = 0
+    ever_taken: int = 0
+    ever_not_taken: int = 0
+    ever_adherence_pct: int = 0
+    by_medicine: list[MedicineAdherenceItem] = Field(default_factory=list)
+    by_day: list[DailyAdherenceItem] = Field(default_factory=list)

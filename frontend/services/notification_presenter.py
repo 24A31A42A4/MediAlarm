@@ -209,12 +209,14 @@ def show_foreground_dialog(
 def build_alarm_notification_options() -> fn.NotificationOptions:
     """Build high-priority Android alarm channel options with full-screen intent and insistent sound."""
     channel = fn.NotificationChannel(
-        id="medidrishti_alarm_v1",
+        id="medidrishti_alarm_v2",
         name="Medicine Alarms",
         description="High-priority medication reminder alarms",
         importance=fn.AndroidImportance.MAX,
+        bypass_dnd=True,
         play_sound=True,
         enable_vibration=True,
+        enable_lights=True,
         audio_attributes_usage=fn.AndroidAudioAttributesUsage.ALARM,
     )
     return fn.NotificationOptions(
@@ -224,6 +226,7 @@ def build_alarm_notification_options() -> fn.NotificationOptions:
             category=fn.AndroidCategory.ALARM,
             visibility=fn.AndroidVisibility.PUBLIC,
             full_screen_intent=True,
+            ongoing=True,
             additional_flags=fn.AndroidFlag.INSISTENT,
             auto_cancel=False,
         )

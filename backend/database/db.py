@@ -11,8 +11,11 @@ from typing import Any, Iterator, Optional
 
 from backend.database.schemas import (
     ImageSource,
+    DailyAdherenceItem,
     LanguagePreference,
+    MedicineAdherenceItem,
     MedicineInfo,
+    MonthlyAnalyticsResponse,
     NotificationRecord,
     NotificationStatus,
     RegistrationRequest,
@@ -892,6 +895,100 @@ def get_today_notifications(
         date=day_str,
         notifications=items,
         not_taken_today=not_taken,
+    )
+
+
+def get_monthly_analytics(
+    phone_number: str,
+    *,
+    month: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> MonthlyAnalyticsResponse:
+    """Compute monthly and overall (ever) medication adherence analytics for a user."""
+    normalized = normalize_phone_number(phone_number)
+    target_month = (month or datetime.now().strftime("%Y-%m")).strip()
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                n.medicine_id, n.scheduled_date, n.status,
+                m.name AS medicine_name, m.strength
+            FROM notifications n
+            JOIN extracted_medicines m ON m.id = n.medicine_id
+            WHERE n.phone_number = ?
+            ORDER BY n.scheduled_date DESC, n.id ASC
+            """,
+            (normalized,),
+        ).fetchall()
+
+    def _pct(taken: int, not_taken: int, total: int) -> int:
+        responded = taken + not_taken
+        denom = responded if responded > 0 else total
+        return int(round((taken / denom) * 100)) if denom > 0 else 0
+
+    ever_total = len(rows)
+    ever_taken = sum(1 for r in rows if r["status"] == "taken")
+    ever_not_taken = sum(1 for r in rows if r["status"] == "not_taken")
+
+    month_rows = [r for r in rows if str(r["scheduled_date"] or "").startswith(target_month)]
+    total_scheduled = len(month_rows)
+    taken_count = sum(1 for r in month_rows if r["status"] == "taken")
+    not_taken_count = sum(1 for r in month_rows if r["status"] == "not_taken")
+    pending_count = sum(1 for r in month_rows if r["status"] == "pending")
+
+    med_buckets: dict[int, dict[str, Any]] = {}
+    day_buckets: dict[str, dict[str, int]] = {}
+    for r in month_rows:
+        mid = int(r["medicine_id"])
+        st = str(r["status"] or "pending")
+        if mid not in med_buckets:
+            med_buckets[mid] = {
+                "medicine_id": mid,
+                "medicine_name": str(r["medicine_name"] or "Medicine"),
+                "strength": r["strength"],
+                "taken": 0,
+                "not_taken": 0,
+                "pending": 0,
+                "total": 0,
+            }
+        b = med_buckets[mid]
+        b["total"] += 1
+        if st in ("taken", "not_taken", "pending"):
+            b[st] += 1
+
+        d_str = str(r["scheduled_date"] or "")
+        if d_str not in day_buckets:
+            day_buckets[d_str] = {"taken": 0, "not_taken": 0, "pending": 0, "total": 0}
+        dbk = day_buckets[d_str]
+        dbk["total"] += 1
+        if st in ("taken", "not_taken", "pending"):
+            dbk[st] += 1
+
+    by_medicine = [
+        MedicineAdherenceItem(
+            **b,
+            adherence_pct=_pct(b["taken"], b["not_taken"], b["total"]),
+        )
+        for b in sorted(med_buckets.values(), key=lambda x: x["medicine_name"].lower())
+    ]
+    by_day = [
+        DailyAdherenceItem(date=d_str, **vals)
+        for d_str, vals in sorted(day_buckets.items(), reverse=True)[:14]
+    ]
+
+    return MonthlyAnalyticsResponse(
+        month=target_month,
+        total_scheduled=total_scheduled,
+        taken_count=taken_count,
+        not_taken_count=not_taken_count,
+        pending_count=pending_count,
+        adherence_pct=_pct(taken_count, not_taken_count, total_scheduled),
+        ever_total=ever_total,
+        ever_taken=ever_taken,
+        ever_not_taken=ever_not_taken,
+        ever_adherence_pct=_pct(ever_taken, ever_not_taken, ever_total),
+        by_medicine=by_medicine,
+        by_day=by_day,
     )
 
 

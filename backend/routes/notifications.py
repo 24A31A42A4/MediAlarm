@@ -7,12 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from backend.database import (
     LanguagePreference,
+    MonthlyAnalyticsResponse,
     NotificationRecord,
     NotificationRespondRequest,
     NotificationSnoozeRequest,
     NotificationVoiceRequest,
     SavedMedicineRecord,
     TodayNotificationsResponse,
+    get_monthly_analytics,
     get_today_notifications,
     get_user,
     list_saved_medicines,
@@ -143,6 +145,15 @@ def get_my_today_notifications(
 ) -> TodayNotificationsResponse:
     """Return today's scheduled notifications and missed (not_taken) medicines."""
     return get_today_notifications(phone_number)
+
+
+@router.get("/analytics", response_model=MonthlyAnalyticsResponse)
+def get_my_monthly_analytics(
+    month: Optional[str] = None,
+    phone_number: str = Depends(get_current_phone),
+) -> MonthlyAnalyticsResponse:
+    """Return monthly and overall adherence analytics for the Dashboard tab."""
+    return get_monthly_analytics(phone_number, month=month)
 
 
 @router.get("/medicines", response_model=list[SavedMedicineRecord])

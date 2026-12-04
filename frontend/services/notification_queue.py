@@ -71,7 +71,24 @@ class NotificationQueueManager:
 
     def on_lifecycle_change(self, e: Any) -> None:
         raw_state = str(getattr(e, "state", "") or "").lower()
+        was_bg = not self.is_foreground
         self.is_foreground = "resumed" in raw_state or raw_state == ""
+        if self.is_foreground and was_bg:
+            try:
+                self._page.run_task(self.check_due_now)
+            except Exception:
+                pass
+
+    async def check_due_now(self) -> None:
+        """Immediately check for a due pending notification (e.g., right on app resume)."""
+        if (
+            self._state.get("token")
+            and self._state.get("user")
+            and self.active_notif is None
+        ):
+            due = self._find_next_due(datetime.now())
+            if due is not None:
+                await self.trigger_notification(due)
 
     def start(self) -> None:
         if self._loop_task and not self._loop_task.done():
@@ -223,14 +240,7 @@ class NotificationQueueManager:
     async def _checker_loop(self) -> None:
         while True:
             try:
-                if (
-                    self._state.get("token")
-                    and self._state.get("user")
-                    and self.active_notif is None
-                ):
-                    due = self._find_next_due(datetime.now())
-                    if due is not None:
-                        await self.trigger_notification(due)
+                await self.check_due_now()
             except Exception as exc:
                 log_debug("QUEUE", f"Checker loop error: {exc}")
             await asyncio.sleep(self._interval)
@@ -254,14 +264,6 @@ class NotificationQueueManager:
 
         medicines = (self._state.get("extraction_result") or {}).get("medicines") or []
         photos = self._state.get("uploaded_photos") or []
-
-        if not open_snooze:
-            await self._audio.start_reminder(
-                token=token,
-                phone=phone,
-                medicine_id=med_id,
-                language=language,
-            )
 
         if force_foreground or self.is_foreground or getattr(self._page, "web", False) or open_snooze:
             show_foreground_dialog(
@@ -299,6 +301,14 @@ class NotificationQueueManager:
                     open_snooze=open_snooze,
                     tokens=self._tokens,
                 )
+
+        if not open_snooze:
+            await self._audio.start_reminder(
+                token=token,
+                phone=phone,
+                medicine_id=med_id,
+                language=language,
+            )
 
     async def handle_respond(self, notif_id: int, choice: str) -> None:
         await self._audio.stop()

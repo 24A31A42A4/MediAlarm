@@ -388,3 +388,13 @@ async def fetch_notification_voice_audio(
     raw_vid = response.headers.get("X-Voice-Id", "").strip()
     voice_id = int(raw_vid) if raw_vid.isdigit() else None
     return response.content, voice_id
+
+
+async def fetch_monthly_analytics(
+    token: str,
+    *,
+    month: Optional[str] = None,
+) -> dict[str, Any]:
+    """Fetch monthly and overall adherence analytics for the Dashboard tab."""
+    path = f"/notifications/analytics?month={month}" if month else "/notifications/analytics"
+    return await _request_json("GET", path, token=token)

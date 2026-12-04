@@ -34,6 +34,7 @@ try:
         extract_local_medicine_information,
         fetch_auth_status,
         fetch_extraction_status,
+        fetch_monthly_analytics,
         fetch_notification_voice_audio,
         fetch_registered_image_records,
         fetch_saved_medicines,
@@ -73,6 +74,7 @@ except ImportError:
         extract_local_medicine_information,
         fetch_auth_status,
         fetch_extraction_status,
+        fetch_monthly_analytics,
         fetch_notification_voice_audio,
         fetch_registered_image_records,
         fetch_saved_medicines,
@@ -123,8 +125,10 @@ def main(page: ft.Page) -> None:
         "extraction_result": None,
         "today_notifications": [],
         "missed_today": [],
+        "analytics_data": None,
         "home_loaded": False,
         "gallery_loaded": False,
+        "dashboard_loaded": False,
         "response_loaded": False,
         "profile_loaded": False,
         "loading_tabs": set(),
@@ -203,10 +207,12 @@ def main(page: ft.Page) -> None:
         session_state["active_tab"] = "home"
         session_state["home_loaded"] = False
         session_state["gallery_loaded"] = False
+        session_state["dashboard_loaded"] = False
         session_state["response_loaded"] = False
         session_state["profile_loaded"] = False
         session_state["loading_tabs"].clear()
         session_state["extraction_result"] = None
+        session_state["analytics_data"] = None
         session_state["today_notifications"].clear()
         session_state["missed_today"].clear()
         session_state["medicine_photos"].clear()
@@ -269,6 +275,7 @@ def main(page: ft.Page) -> None:
             session_state["missed_today"] = today_data.get("not_taken_today") or []
             session_state["response_loaded"] = True
             session_state["home_loaded"] = True
+            session_state["dashboard_loaded"] = False
             _start_voice_sync_if_needed()
             asyncio.create_task(notification_queue.sync_os_schedules())
             asyncio.create_task(notification_queue.process_pending_native_action())
@@ -677,6 +684,21 @@ def main(page: ft.Page) -> None:
             if session_state["user"] and session_state["active_tab"] == "response":
                 _open_home(session_state["user"])
 
+    async def _lazy_load_dashboard() -> None:
+        token = session_state["token"]
+        if not token:
+            session_state["loading_tabs"].discard("dashboard")
+            return
+        try:
+            session_state["analytics_data"] = await fetch_monthly_analytics(token)
+            session_state["dashboard_loaded"] = True
+        except ApiError:
+            pass
+        finally:
+            session_state["loading_tabs"].discard("dashboard")
+            if session_state["user"] and session_state["active_tab"] == "dashboard":
+                _open_home(session_state["user"])
+
     def _on_select_tab(tab_key: str) -> None:
         session_state["active_tab"] = tab_key
         loaded_key = f"{tab_key}_loaded"
@@ -687,6 +709,8 @@ def main(page: ft.Page) -> None:
             _open_home(session_state["user"])
         if tab_key == "gallery":
             asyncio.create_task(_lazy_load_gallery())
+        elif tab_key == "dashboard":
+            asyncio.create_task(_lazy_load_dashboard())
         elif tab_key == "response":
             asyncio.create_task(_lazy_load_medicines())
         elif tab_key == "profile":
@@ -764,6 +788,7 @@ def main(page: ft.Page) -> None:
             extraction_result=session_state["extraction_result"],
             today_notifications=session_state["today_notifications"],
             missed_today=session_state["missed_today"],
+            analytics_data=session_state["analytics_data"],
             active_tab=session_state["active_tab"],
             loading_tabs=set(session_state["loading_tabs"]),
             voice_sync_progress=(
