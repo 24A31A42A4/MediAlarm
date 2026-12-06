@@ -6,30 +6,146 @@ Built with a **Flet** mobile frontend (Android-first) and a **FastAPI** backend,
 
 ---
 
+## Problem statement
+
+Managing daily medication is one of the hardest routine tasks for elderly patients, especially those who live alone or manage several medicines at once:
+
+- **Too many look-alike medicines.** Multiple strips and boxes with similar packaging are easy to mix up — the wrong tablet, the wrong dose, or the same dose taken twice.
+- **Unreadable packaging.** Medicine names, strengths and instructions are printed in tiny text, almost always in English only. A patient who reads Hindi or Telugu — or has weak eyesight — effectively cannot read their own prescription.
+- **Forgotten and untracked doses.** A plain alarm says "take medicine" but not *which* medicine, *how many*, or *before or after food*. And once it rings, there is no record of whether the dose was actually taken, skipped or taken late.
+- **No connection to daily routine.** Doses are prescribed around meals ("after breakfast", "before dinner"), but generic reminder apps know nothing about the patient's actual meal times.
+- **Caregivers are blind.** Family members have no simple way to know whether today's medicines were taken — they only find out when something goes wrong.
+- **No voice guidance.** For patients who cannot read comfortably, text notifications are useless. Reminders need to be *spoken*, slowly and clearly, in the language the patient actually speaks.
+
+## Solution
+
+MediDrishti AI turns a single photo of a medicine into a complete, spoken, tracked reminder routine:
+
+| Problem | How MediDrishti AI solves it |
+|---|---|
+| Look-alike medicines, unreadable print | The patient just **photographs the strip/box/prescription**. Gemini reads the image and extracts the medicine name, strength, tablet colour and appearance — so the reminder can say *"the white round tablet"* instead of only a drug name. |
+| English-only instructions | Every medicine is explained in **English, Hindi and Telugu** — localized fields and full spoken scripts are generated at extraction time, in the patient's profile language. |
+| Forgotten / untracked doses | Each dose becomes a tracked notification. The patient taps **Taken / Not Taken**, or **Snoozes** it to a new time. Missed doses stay visible instead of disappearing. |
+| Reminders disconnected from routine | Reminders are scheduled into **morning / afternoon / evening slots computed from the patient's own breakfast, lunch and dinner times**, with food instructions ("after food") built into every reminder. |
+| Caregivers are blind | Adherence is recorded per dose and rolled up into **monthly analytics** (taken vs missed), giving a factual history instead of guesswork. |
+| Text reminders don't work for everyone | Reminders are **spoken aloud with Sarvam AI TTS** in the patient's language, with warm, elderly-friendly scripts ("It is time to take your medicine…"). Audio is cached in cloud storage, so repeat reminders are instant and free of API calls. |
+| AI hallucinating on wrong photos | A **medical-image gate** in the extraction prompt: if a photo doesn't show a medicine or is unreadable, the system returns no medicines instead of inventing details. |
+
 ## What it does
 
 - **Scan any medicine** — Capture a photo from the camera or pick from the gallery (strips, blister packs, boxes, bottles, labels, prescriptions).
-- **AI extraction** — Gemini (multimodal) reads the image and extracts the medicine name, strength, tablet colour/appearance, purpose, dosage, duration, food instruction (before/after food), when to take it and when *not* to take it. A built-in "medical image gate" rejects non-medical or unreadable images instead of guessing.
-- **Reminders tied to meals** — Medicines are scheduled into morning / afternoon / evening slots based on the patient's own breakfast, lunch and dinner times from their profile.
-- **Voice reminders in 3 languages** — Every medicine gets a warm, elderly-friendly spoken script in **English, Hindi and Telugu**, generated at extraction time and spoken with Sarvam AI TTS (`bulbul:v4-flash`). Audio is cached, so repeat reminders don't call the API again.
-- **Taken / Not Taken / Snooze** — Patients confirm each dose; missed doses are tracked, and reminders can be snoozed to a new time.
-- **Adherence analytics** — A dashboard view with monthly and overall medicine-taking analytics.
-- **Cloud sync** — Medicine photos and voice files are stored in Supabase Storage, so extraction can also run on photos already stored in the cloud.
+- **AI extraction** — Gemini (multimodal) extracts the medicine name, strength, tablet colour/appearance, purpose, dosage, duration, food instruction, when to take it and when *not* to take it — plus a spoken script in all 3 languages.
+- **Reminders tied to meals** — Morning / afternoon / evening slots based on the patient's own breakfast, lunch and dinner times.
+- **Voice reminders in 3 languages** — Sarvam AI TTS (`bulbul:v4-flash`) speaks each reminder; audio is generated once and cached by script hash.
+- **Taken / Not Taken / Snooze** — Every dose is confirmed or rescheduled; nothing is silently lost.
+- **Adherence analytics** — Monthly and overall medicine-taking analytics for the dashboard.
+- **Cloud sync** — Medicine photos and voice files live in Supabase Storage, so extraction also works on photos already stored in the cloud.
 
-## How it works
+## Architecture
 
+```mermaid
+flowchart TB
+    subgraph Client["Flet Mobile App — Android-first"]
+        UI["Screens<br/>Launcher · Language · Login · Profile<br/>Home · Medicine Finder"]
+        CS["Client Services<br/>API client · i18n (EN/HI/TE)<br/>Notification queue & presenter<br/>Local images · Local voice"]
+        UI --> CS
+    end
+
+    subgraph Backend["FastAPI Backend"]
+        R["Routes<br/>/auth · /registration<br/>/images · /notifications"]
+        S["Services<br/>Gemini service · Information extraction<br/>Voice service · Auth service · Supabase storage"]
+        D["Database layer<br/>db.py · schemas.py (Pydantic)"]
+        R --> S
+        R --> D
+        S --> D
+    end
+
+    subgraph External["External services"]
+        G["Google Gemini<br/>multimodal extraction"]
+        SA["Sarvam AI<br/>TTS — bulbul:v4-flash"]
+        SB[("Supabase PostgreSQL")]
+        SS[("Supabase Storage — S3<br/>medicine-images · medicine-voices")]
+        SQ[("SQLite<br/>local fallback")]
+    end
+
+    CS -->|"HTTPS + JWT (24h)"| R
+    S --> G
+    S --> SA
+    S --> SS
+    D --> SB
+    D -.->|"when no DB URL configured"| SQ
 ```
-Patient photo (camera / gallery)
-        │
-        ▼
-Flet app ──► FastAPI backend ──► Gemini (image → structured medicine JSON
-        │           │              + voice scripts in EN / HI / TE)
-        │           │
-        │           ├──► Database (users, medicines, notifications, TTS cache)
-        │           ├──► Supabase Storage (medicine images, voice WAV files)
-        │           └──► Sarvam AI TTS (spoken reminder audio, cached by script hash)
-        ▼
-Daily reminders at meal-time slots → patient taps Taken / Not Taken / Snooze
+
+### How a scan becomes a spoken reminder
+
+```mermaid
+sequenceDiagram
+    actor P as Patient
+    participant A as Flet App
+    participant B as FastAPI Backend
+    participant G as Gemini
+    participant DB as Database
+    participant ST as Supabase Storage
+
+    P->>A: Photograph medicine (camera / gallery)
+    A->>B: POST /images/register, upload photo
+    B->>ST: Store image bytes
+    A->>B: POST /images/extract-local
+    B-->>A: 202 Accepted (background job)
+    B->>G: Extract medicines + voice scripts (EN/HI/TE)
+    G-->>B: Structured medicine JSON
+    B->>DB: Save medicines, create meal-slot notifications
+    A->>B: GET /images/extract-status (poll)
+    B-->>A: done — N medicines found
+    Note over A,B: Later, at the meal-time slot…
+    A->>B: POST /notifications/voice
+    B-->>A: Spoken reminder audio (Sarvam TTS, cached)
+    A->>P: Plays voice reminder aloud
+    P->>A: Tap Taken / Not Taken / Snooze
+    A->>B: POST /notifications/respond or /snooze
+    B->>DB: Record adherence
+```
+
+### Data model
+
+```mermaid
+erDiagram
+    USERS ||--o{ MEDICINE_IMAGES : uploads
+    USERS ||--o{ EXTRACTED_MEDICINES : owns
+    USERS ||--o{ NOTIFICATIONS : receives
+    EXTRACTED_MEDICINES ||--o{ NOTIFICATIONS : schedules
+    EXTRACTED_MEDICINES ||--o{ TTS_AUDIO_CACHE : "spoken as"
+
+    USERS {
+        string phone_number PK
+        string language_preference
+        string breakfast_time
+        string lunch_time
+        string dinner_time
+    }
+    MEDICINE_IMAGES {
+        int id PK
+        string scan_id
+        string file_path
+        string source
+    }
+    EXTRACTED_MEDICINES {
+        int id PK
+        string name
+        string strength
+        string dosage
+        string food_instruction
+    }
+    NOTIFICATIONS {
+        int id PK
+        string scheduled_time
+        string status "pending / taken / not_taken"
+    }
+    TTS_AUDIO_CACHE {
+        string cache_key PK
+        string language
+        string file_path
+    }
 ```
 
 ## Tech stack
@@ -42,7 +158,7 @@ Daily reminders at meal-time slots → patient taps Taken / Not Taken / Snooze
 | AI — voice | Sarvam AI TTS (`bulbul:v4-flash`), per-language speakers |
 | Database | Supabase PostgreSQL (psycopg 3 + connection pool) with automatic **SQLite fallback** for local development |
 | File storage | Supabase Storage over S3 protocol (boto3) — buckets for medicine images and voice files |
-| Auth | Phone-number based, JWT (HS256, 24-hour tokens) |
+| Auth | Phone-number based, JWT (HS256, 24-hour tokens); every image/medicine/notification query is scoped to the token's phone number |
 | Packaging | Docker (backend), Flet build (Android APK and other targets) |
 
 ## Project structure
@@ -164,6 +280,14 @@ flet build web -v       # Web
 ```
 
 See the [Flet publishing docs](https://flet.dev/docs/) for signing and packaging details.
+
+## Design principles
+
+- **Mobile-first, phone-only thinking** — portrait screens, large touch targets, one task per screen; the web build is only a local preview.
+- **Elderly-first language** — short sentences, no medical jargon, the medicine described by how it *looks* (colour, shape) as well as by name.
+- **Never guess on medical data** — non-medical or unreadable photos return an empty result, not a hallucinated medicine.
+- **Works with weak infrastructure** — SQLite fallback when no database URL is configured, local image/voice handling when cloud storage is absent, and cached TTS audio so reminders don't depend on a live API call every time.
+- **One theme source of truth** — all colours, spacing and typography come from `frontend/theme.py` tokens (white light mode), so the whole app stays visually consistent.
 
 ## Current status / roadmap
 
