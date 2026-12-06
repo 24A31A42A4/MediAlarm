@@ -63,7 +63,8 @@ STRICT CONSTRAINTS:
 6. Set time_slots to the applicable subset of ["morning", "afternoon", "evening"] matching when_to_take (never leave empty for an identified medicine).
 7. Always set verification_status to "pending".
 8. Map each medicine to its exact integer image_id(s) from the labeled inputs ("Image 1 (image_id=...):").
-9. In voice_scripts ("en", "hi", "te"), state ONLY verified/visible facts and the meal-aligned timing (noting if it is a typical schedule when not printed on the pack)."""
+9. In voice_scripts ("en", "hi", "te"), state ONLY verified/visible facts and the meal-aligned timing (noting if it is a typical schedule when not printed on the pack).
+10. Telugu Time Formatting Rule: For Telugu ("te") in voice_scripts and localized_fields, always mention clock times with AM/PM (e.g., "ఉదయం 08:00 AM" or "రాత్రి 08:00 PM") and NEVER use the word "గంటలకు"."""
 
 
 def _format_user_context(user_profile: Optional[UserResponse | dict[str, Any]]) -> str:
@@ -131,6 +132,7 @@ def build_medicine_extraction_prompt(
         '("en", "hi", "te") using only verified/visible details, always in this order: '
         "medicine name & strength first, visible tablet or tablet sheet colour, purpose, "
         "timing & food instruction, dosage & duration, and key safety warning.\n"
+        'For Telugu ("te"), format clock times using AM/PM (e.g., "08:00 AM") and NEVER use the word "గంటలకు".\n'
         'Set every unavailable field to null and always set "verification_status": "pending".'
     )
 

@@ -1242,20 +1242,58 @@ def show_home(
         ever_missed = int(data.get("ever_not_taken") or 0)
         ever_pct = int(data.get("ever_adherence_pct") or 0)
 
+        def _pct_color(pct: int) -> str:
+            if pct >= 80:
+                return c.success
+            if pct >= 50:
+                return c.warning
+            return c.error
+
         if total_sched == 0 and ever_total == 0:
             return ft.Container(
-                padding=ft.Padding.all(s.lg),
+                bgcolor=c.surface,
+                border_radius=r.xl,
+                border=ft.Border.all(width=sz.border_width, color=c.border),
+                padding=ft.Padding.all(s.xl),
                 alignment=ft.Alignment.CENTER,
-                content=make_text(
-                    strings["dash_empty"],
-                    tokens=tokens,
-                    size=t.body,
-                    color=c.text_secondary,
-                    text_align=ft.TextAlign.CENTER,
+                content=ft.Column(
+                    tight=True,
+                    spacing=s.md,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Container(
+                            width=sz.profile_avatar_size,
+                            height=sz.profile_avatar_size,
+                            border_radius=sz.profile_avatar_size // 2,
+                            bgcolor=c.bg,
+                            border=ft.Border.all(width=sz.border_width, color=c.border),
+                            alignment=ft.Alignment.CENTER,
+                            content=ft.Icon(
+                                ft.Icons.ANALYTICS_OUTLINED,
+                                size=sz.cta_icon_size,
+                                color=c.accent_purple,
+                            ),
+                        ),
+                        make_text(
+                            strings["dash_title"],
+                            tokens=tokens,
+                            size=t.h2,
+                            weight=t.weight_semibold,
+                            color=c.text_primary,
+                            text_align=ft.TextAlign.CENTER,
+                        ),
+                        make_text(
+                            strings["dash_empty"],
+                            tokens=tokens,
+                            size=t.body,
+                            color=c.text_secondary,
+                            text_align=ft.TextAlign.CENTER,
+                        ),
+                    ],
                 ),
             )
 
-        def _stat_pill(label: str, value: int, color: str) -> ft.Container:
+        def _stat_pill(label: str, value: int, color: str, icon_name: Any) -> ft.Container:
             return ft.Container(
                 expand=True,
                 bgcolor=c.bg,
@@ -1264,14 +1302,15 @@ def show_home(
                 padding=ft.Padding.symmetric(horizontal=s.sm, vertical=s.sm),
                 content=ft.Column(
                     tight=True,
-                    spacing=s.xxs,
+                    spacing=s.xs,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[
+                        ft.Icon(icon_name, size=sz.icon_md, color=color),
                         make_text(
                             str(value),
                             tokens=tokens,
                             size=t.h2,
-                            weight=t.weight_semibold,
+                            weight=t.weight_bold,
                             color=color,
                         ),
                         make_text(
@@ -1279,57 +1318,144 @@ def show_home(
                             tokens=tokens,
                             size=t.caption,
                             color=c.text_secondary,
+                            text_align=ft.TextAlign.CENTER,
                         ),
                     ],
                 ),
             )
 
-        month_card = ft.Container(
-            bgcolor=c.surface,
-            border_radius=r.lg,
-            border=ft.Border.all(width=sz.border_width, color=c.border),
-            padding=ft.Padding.all(s.md),
-            content=ft.Column(
-                tight=True,
-                spacing=s.sm,
+        hero_color = _pct_color(adh_pct)
+        ring_size = sz.cta_height
+        month_ring = ft.Container(
+            width=ring_size,
+            height=ring_size,
+            alignment=ft.Alignment.CENTER,
+            content=ft.Stack(
+                width=ring_size,
+                height=ring_size,
+                alignment=ft.Alignment.CENTER,
                 controls=[
-                    ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ft.ProgressRing(
+                        value=1.0,
+                        width=ring_size,
+                        height=ring_size,
+                        stroke_width=s.sm,
+                        color=c.border,
+                    ),
+                    ft.ProgressRing(
+                        value=max(0.0, min(1.0, adh_pct / 100.0)),
+                        width=ring_size,
+                        height=ring_size,
+                        stroke_width=s.sm,
+                        color=hero_color,
+                    ),
+                    ft.Column(
+                        tight=True,
+                        spacing=s.xxs,
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            make_text(
-                                f"{strings['dash_this_month']} ({month_label})" if month_label else strings["dash_this_month"],
-                                tokens=tokens,
-                                size=t.h3,
-                                weight=t.weight_semibold,
-                                color=c.text_primary,
-                            ),
                             make_text(
                                 f"{adh_pct}%",
                                 tokens=tokens,
-                                size=t.h2,
-                                weight=t.weight_semibold,
-                                color=c.accent_purple,
+                                size=t.h1,
+                                weight=t.weight_bold,
+                                color=hero_color,
                             ),
-                        ],
-                    ),
-                    ft.ProgressBar(
-                        value=max(0.0, min(1.0, adh_pct / 100.0)),
-                        color=c.accent_purple,
-                        bgcolor=c.border,
-                    ),
-                    ft.Row(
-                        spacing=s.sm,
-                        controls=[
-                            _stat_pill(strings["dash_taken"], taken_cnt, c.success),
-                            _stat_pill(strings["dash_missed"], missed_cnt, c.error),
-                            _stat_pill(strings["dash_pending"], pending_cnt, c.text_secondary),
+                            make_text(
+                                strings["dash_adherence_rate"],
+                                tokens=tokens,
+                                size=t.caption,
+                                color=c.text_secondary,
+                            ),
                         ],
                     ),
                 ],
             ),
         )
 
+        month_card = ft.Container(
+            bgcolor=c.surface,
+            border_radius=r.xl,
+            border=ft.Border.all(width=sz.border_width, color=c.border),
+            padding=ft.Padding.all(s.md),
+            shadow=ft.BoxShadow(
+                spread_radius=0,
+                blur_radius=sz.navbar_shadow_blur,
+                color=c.shadow,
+                offset=ft.Offset(0, sz.navbar_shadow_offset_y),
+            ),
+            content=ft.Column(
+                tight=True,
+                spacing=s.md,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Row(
+                                tight=True,
+                                spacing=s.xs,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Icon(
+                                        ft.Icons.CALENDAR_MONTH_ROUNDED,
+                                        size=sz.icon_md,
+                                        color=c.accent_purple,
+                                    ),
+                                    make_text(
+                                        strings["dash_this_month"],
+                                        tokens=tokens,
+                                        size=t.h3,
+                                        weight=t.weight_semibold,
+                                        color=c.text_primary,
+                                    ),
+                                ],
+                            ),
+                            ft.Container(
+                                bgcolor=c.bg,
+                                border_radius=r.lg,
+                                border=ft.Border.all(width=sz.border_width, color=c.border),
+                                padding=ft.Padding.symmetric(horizontal=s.sm, vertical=s.xs),
+                                content=make_text(
+                                    month_label or "—",
+                                    tokens=tokens,
+                                    size=t.caption,
+                                    weight=t.weight_medium,
+                                    color=c.accent_purple,
+                                ),
+                            ),
+                        ],
+                    ),
+                    month_ring,
+                    ft.Row(
+                        spacing=s.sm,
+                        controls=[
+                            _stat_pill(
+                                strings["dash_taken"],
+                                taken_cnt,
+                                c.success,
+                                ft.Icons.CHECK_CIRCLE_ROUNDED,
+                            ),
+                            _stat_pill(
+                                strings["dash_missed"],
+                                missed_cnt,
+                                c.error,
+                                ft.Icons.CANCEL_ROUNDED,
+                            ),
+                            _stat_pill(
+                                strings["dash_pending"],
+                                pending_cnt,
+                                c.warning,
+                                ft.Icons.SCHEDULE_ROUNDED,
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+        ever_color = _pct_color(ever_pct)
         ever_card = ft.Container(
             bgcolor=c.surface,
             border_radius=r.lg,
@@ -1343,28 +1469,66 @@ def show_home(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            make_text(
-                                strings["dash_overall_ever"],
-                                tokens=tokens,
-                                size=t.h3,
-                                weight=t.weight_semibold,
-                                color=c.text_primary,
+                            ft.Row(
+                                tight=True,
+                                spacing=s.xs,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Icon(
+                                        ft.Icons.TRENDING_UP_ROUNDED,
+                                        size=sz.icon_md,
+                                        color=c.accent_blue,
+                                    ),
+                                    make_text(
+                                        strings["dash_overall_ever"],
+                                        tokens=tokens,
+                                        size=t.h3,
+                                        weight=t.weight_semibold,
+                                        color=c.text_primary,
+                                    ),
+                                ],
                             ),
-                            make_text(
-                                f"{ever_pct}%",
-                                tokens=tokens,
-                                size=t.h2,
-                                weight=t.weight_semibold,
-                                color=c.success,
+                            ft.Container(
+                                bgcolor=c.bg,
+                                border_radius=r.md,
+                                border=ft.Border.all(width=sz.border_width, color=ever_color),
+                                padding=ft.Padding.symmetric(horizontal=s.sm, vertical=s.xxs),
+                                content=make_text(
+                                    f"{ever_pct}%",
+                                    tokens=tokens,
+                                    size=t.label,
+                                    weight=t.weight_bold,
+                                    color=ever_color,
+                                ),
                             ),
                         ],
+                    ),
+                    ft.ProgressBar(
+                        value=max(0.0, min(1.0, ever_pct / 100.0)),
+                        color=ever_color,
+                        bgcolor=c.border,
                     ),
                     ft.Row(
                         spacing=s.sm,
                         controls=[
-                            _stat_pill(strings["dash_taken"], ever_taken, c.success),
-                            _stat_pill(strings["dash_missed"], ever_missed, c.error),
-                            _stat_pill(strings["dash_total"], ever_total, c.text_primary),
+                            _stat_pill(
+                                strings["dash_taken"],
+                                ever_taken,
+                                c.success,
+                                ft.Icons.CHECK_CIRCLE_OUTLINE,
+                            ),
+                            _stat_pill(
+                                strings["dash_missed"],
+                                ever_missed,
+                                c.error,
+                                ft.Icons.HIGHLIGHT_OFF_ROUNDED,
+                            ),
+                            _stat_pill(
+                                strings["dash_total"],
+                                ever_total,
+                                c.accent_blue,
+                                ft.Icons.MEDICATION_OUTLINED,
+                            ),
                         ],
                     ),
                 ],
@@ -1376,12 +1540,116 @@ def show_home(
                 strings["dash_title"],
                 tokens=tokens,
                 size=t.h2,
-                weight=t.weight_semibold,
+                weight=t.weight_bold,
                 color=c.text_primary,
             ),
             month_card,
             ever_card,
         ]
+
+        by_day = data.get("by_day") or []
+        if by_day:
+            chart_days = list(reversed(by_day[:7]))
+            max_day_total = max((int(d.get("total") or 0) for d in chart_days), default=1) or 1
+            bar_max_h = sz.header_logo_size
+            day_cols: list[ft.Control] = []
+            for d in chart_days:
+                d_str = str(d.get("date") or "")
+                short_date = d_str[5:] if len(d_str) >= 10 else d_str
+                d_taken = int(d.get("taken") or 0)
+                d_missed = int(d.get("not_taken") or 0)
+                d_total = int(d.get("total") or 0)
+                taken_h = int(round((d_taken / max_day_total) * bar_max_h)) if d_taken > 0 else 0
+                missed_h = int(round((d_missed / max_day_total) * bar_max_h)) if d_missed > 0 else 0
+                empty_h = max(0, bar_max_h - taken_h - missed_h)
+                day_cols.append(
+                    ft.Column(
+                        expand=True,
+                        tight=True,
+                        spacing=s.xs,
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            make_text(
+                                f"{d_taken}/{d_total}",
+                                tokens=tokens,
+                                size=t.caption,
+                                weight=t.weight_medium,
+                                color=c.text_secondary,
+                            ),
+                            ft.Container(
+                                width=s.md,
+                                height=bar_max_h,
+                                border_radius=r.sm,
+                                bgcolor=c.bg,
+                                border=ft.Border.all(width=sz.border_width, color=c.border),
+                                clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                                content=ft.Column(
+                                    spacing=0,
+                                    controls=[
+                                        ft.Container(height=empty_h),
+                                        ft.Container(height=missed_h, bgcolor=c.error),
+                                        ft.Container(height=taken_h, bgcolor=c.success),
+                                    ],
+                                ),
+                            ),
+                            make_text(
+                                short_date,
+                                tokens=tokens,
+                                size=t.caption,
+                                color=c.text_primary,
+                            ),
+                        ],
+                    )
+                )
+            sections.append(
+                ft.Container(
+                    bgcolor=c.surface,
+                    border_radius=r.lg,
+                    border=ft.Border.all(width=sz.border_width, color=c.border),
+                    padding=ft.Padding.all(s.md),
+                    content=ft.Column(
+                        tight=True,
+                        spacing=s.sm,
+                        controls=[
+                            ft.Row(
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                controls=[
+                                    make_text(
+                                        strings["dash_recent_days"],
+                                        tokens=tokens,
+                                        size=t.h3,
+                                        weight=t.weight_semibold,
+                                        color=c.text_primary,
+                                    ),
+                                    ft.Row(
+                                        tight=True,
+                                        spacing=s.sm,
+                                        controls=[
+                                            make_text(
+                                                f"● {strings['dash_taken']}",
+                                                tokens=tokens,
+                                                size=t.caption,
+                                                color=c.success,
+                                            ),
+                                            make_text(
+                                                f"● {strings['dash_missed']}",
+                                                tokens=tokens,
+                                                size=t.caption,
+                                                color=c.error,
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                            ft.Row(
+                                alignment=ft.MainAxisAlignment.SPACE_AROUND,
+                                vertical_alignment=ft.CrossAxisAlignment.END,
+                                controls=day_cols,
+                            ),
+                        ],
+                    ),
+                )
+            )
 
         by_med = data.get("by_medicine") or []
         if by_med:
@@ -1392,6 +1660,7 @@ def show_home(
                 m_taken = int(m.get("taken") or 0)
                 m_total = int(m.get("total") or 0)
                 m_pct = int(m.get("adherence_pct") or 0)
+                m_color = _pct_color(m_pct)
                 med_rows.append(
                     ft.Container(
                         bgcolor=c.bg,
@@ -1404,27 +1673,47 @@ def show_home(
                             controls=[
                                 ft.Row(
                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                     controls=[
-                                        make_text(
-                                            f"{m_name}{m_str}",
-                                            tokens=tokens,
-                                            size=t.body,
-                                            weight=t.weight_medium,
-                                            color=c.text_primary,
+                                        ft.Row(
                                             expand=True,
+                                            spacing=s.xs,
+                                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                            controls=[
+                                                ft.Icon(
+                                                    ft.Icons.MEDICATION_ROUNDED,
+                                                    size=sz.icon_md,
+                                                    color=c.accent_purple,
+                                                ),
+                                                make_text(
+                                                    f"{m_name}{m_str}",
+                                                    tokens=tokens,
+                                                    size=t.body,
+                                                    weight=t.weight_medium,
+                                                    color=c.text_primary,
+                                                    expand=True,
+                                                ),
+                                            ],
                                         ),
-                                        make_text(
-                                            f"{m_taken}/{m_total} ({m_pct}%)",
-                                            tokens=tokens,
-                                            size=t.label,
-                                            weight=t.weight_semibold,
-                                            color=c.accent_purple,
+                                        ft.Container(
+                                            bgcolor=c.surface,
+                                            border_radius=r.sm,
+                                            padding=ft.Padding.symmetric(
+                                                horizontal=s.sm, vertical=s.xxs
+                                            ),
+                                            content=make_text(
+                                                f"{m_taken}/{m_total} · {m_pct}%",
+                                                tokens=tokens,
+                                                size=t.caption,
+                                                weight=t.weight_semibold,
+                                                color=m_color,
+                                            ),
                                         ),
                                     ],
                                 ),
                                 ft.ProgressBar(
                                     value=max(0.0, min(1.0, m_pct / 100.0)),
-                                    color=c.success,
+                                    color=m_color,
                                     bgcolor=c.border,
                                 ),
                             ],
@@ -1449,64 +1738,6 @@ def show_home(
                                 color=c.text_primary,
                             ),
                             *med_rows,
-                        ],
-                    ),
-                )
-            )
-
-        by_day = data.get("by_day") or []
-        if by_day:
-            day_rows: list[ft.Control] = []
-            for d in by_day[:7]:
-                day_rows.append(
-                    ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            make_text(
-                                str(d.get("date") or ""),
-                                tokens=tokens,
-                                size=t.label,
-                                color=c.text_primary,
-                            ),
-                            ft.Row(
-                                tight=True,
-                                spacing=s.md,
-                                controls=[
-                                    make_text(
-                                        f"{strings['dash_taken']}: {int(d.get('taken') or 0)}",
-                                        tokens=tokens,
-                                        size=t.caption,
-                                        color=c.success,
-                                    ),
-                                    make_text(
-                                        f"{strings['dash_missed']}: {int(d.get('not_taken') or 0)}",
-                                        tokens=tokens,
-                                        size=t.caption,
-                                        color=c.error,
-                                    ),
-                                ],
-                            ),
-                        ],
-                    )
-                )
-            sections.append(
-                ft.Container(
-                    bgcolor=c.surface,
-                    border_radius=r.lg,
-                    border=ft.Border.all(width=sz.border_width, color=c.border),
-                    padding=ft.Padding.all(s.md),
-                    content=ft.Column(
-                        tight=True,
-                        spacing=s.xs,
-                        controls=[
-                            make_text(
-                                strings["dash_recent_days"],
-                                tokens=tokens,
-                                size=t.h3,
-                                weight=t.weight_semibold,
-                                color=c.text_primary,
-                            ),
-                            *day_rows,
                         ],
                     ),
                 )
